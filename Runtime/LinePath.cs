@@ -166,7 +166,7 @@ namespace NEKOLOGICAL.nLineRenderer
 
         // Per component, like AnimationCurve keys: a Curve point takes the mean of its neighbouring slopes,
         // a Linear point points each side straight at its neighbour.
-        static Vector3 InTangent(Vector3[] positions, float[] times, LineInterpolation[] modes, int i)
+        internal static Vector3 InTangent(Vector3[] positions, float[] times, LineInterpolation[] modes, int i)
         {
             if (modes[i] == LineInterpolation.Linear || i == positions.Length - 1)
             {
@@ -175,7 +175,7 @@ namespace NEKOLOGICAL.nLineRenderer
             return (Slope(positions, times, i - 1) + Slope(positions, times, i)) * 0.5f;
         }
 
-        static Vector3 OutTangent(Vector3[] positions, float[] times, LineInterpolation[] modes, int i)
+        internal static Vector3 OutTangent(Vector3[] positions, float[] times, LineInterpolation[] modes, int i)
         {
             if (modes[i] == LineInterpolation.Linear || i == 0)
             {

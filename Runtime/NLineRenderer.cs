@@ -249,6 +249,24 @@ namespace NEKOLOGICAL.nLineRenderer
             {
                 Gizmos.DrawLine(positions[i - 1], positions[i]);
             }
+
+            // The Bezier control points of each curved segment, like the key handles of the curve editor.
+            Gizmos.color = Color.yellow;
+            float handleSize = lineWidth * 0.1f;
+            for (int i = 0; i < positions.Length - 1; i++)
+            {
+                if (modes[i] == LineInterpolation.Linear && modes[i + 1] == LineInterpolation.Linear)
+                {
+                    continue;
+                }
+                float third = (times[i + 1] - times[i]) / 3f;
+                Vector3 outHandle = positions[i] + LinePath.OutTangent(positions, times, modes, i) * third;
+                Vector3 inHandle = positions[i + 1] - LinePath.InTangent(positions, times, modes, i + 1) * third;
+                Gizmos.DrawLine(positions[i], outHandle);
+                Gizmos.DrawWireSphere(outHandle, handleSize);
+                Gizmos.DrawLine(positions[i + 1], inHandle);
+                Gizmos.DrawWireSphere(inHandle, handleSize);
+            }
         }
     }
 }
