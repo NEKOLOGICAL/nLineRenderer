@@ -12,14 +12,21 @@ namespace NEKOLOGICAL.nLineRenderer
         readonly List<Vector2> uvs = new();
         readonly List<Color> colors = new();
         readonly List<int> triangles = new();
+        List<Vector3> positions;
+        List<Color> pointColors;
         List<Vector3> pointNormals;
+        List<bool> corners;
         float half;
         int angleDivisions;
 
         // Each point's normal is the side its face shows; the width spreads across it.
-        public void Build(List<Vector3> positions, List<Color> pointColors, List<Vector3> pointNormals, List<bool> corners, float width, int angleDivisions, Mesh mesh)
+        public void Build(LinePath path, float width, int angleDivisions, Mesh mesh)
         {
             mesh.Clear();
+            positions = path.Positions;
+            pointColors = path.Colors;
+            pointNormals = path.Normals;
+            corners = path.Corners;
             if (positions.Count < 2)
             {
                 return;
@@ -30,13 +37,12 @@ namespace NEKOLOGICAL.nLineRenderer
             uvs.Clear();
             colors.Clear();
             triangles.Clear();
-            this.pointNormals = pointNormals;
             half = width * 0.5f;
             this.angleDivisions = angleDivisions;
 
             int last = positions.Count - 1;
             var (startRight, startLeft) = AddPair(positions[0], positions[1] - positions[0], pointNormals[0], 0f, pointColors[0]);
-            var knots = AddKnots(positions, pointColors, 1, 0f);
+            var knots = AddKnots(1, 0f);
             AddQuad(startRight, startLeft, knots.startRight, knots.startLeft, -1);
             float distance = 0f;
             for (int i = 1; i <= last; i++)
@@ -54,8 +60,8 @@ namespace NEKOLOGICAL.nLineRenderer
                     break;
                 }
 
-                var next = AddKnots(positions, pointColors, i + 1, distance);
-                AddCorner(positions, pointColors, corners, i, distance, knots.endRight, knots.endLeft, next.startRight, next.startLeft);
+                var next = AddKnots(i + 1, distance);
+                AddCorner(i, distance, knots.endRight, knots.endLeft, next.startRight, next.startLeft);
                 knots = next;
             }
 
@@ -76,20 +82,20 @@ namespace NEKOLOGICAL.nLineRenderer
         // centerline makes around the corner is caught up on the inner edge between it and a knot at twice its offset;
         // between the knots both edges follow the centerline exactly. When the knots of both ends do not fit on the segment
         // they merge into one, and its ends slide along each edge towards where the catch-up spreads evenly over that edge.
-        (int startRight, int startLeft, int endRight, int endLeft) AddKnots(List<Vector3> positions, List<Color> pointColors, int end, float distance)
+        (int startRight, int startLeft, int endRight, int endLeft) AddKnots(int end, float distance)
         {
             Vector3 start = positions[end - 1];
             Vector3 segment = positions[end] - start;
             float length = segment.magnitude;
             Vector3 direction = segment / length;
 
-            float startOffset = InnerOffset(positions, end - 1);
-            float endOffset = InnerOffset(positions, end);
+            float startOffset = InnerOffset(end - 1);
+            float endOffset = InnerOffset(end);
             float sum = startOffset + endOffset;
             float scale = sum > 0f ? Mathf.Min(2f, length / sum) : 2f;
             float spread = sum > 0f ? Mathf.Clamp01(2f - length / sum) : 0f;
-            int startTurn = Turn(positions, end - 1);
-            int endTurn = Turn(positions, end);
+            int startTurn = Turn(end - 1);
+            int endTurn = Turn(end);
             float rightFrom = startTurn < 0 ? startOffset : 0f;
             float rightTo = endTurn < 0 ? length - endOffset : length;
             float leftFrom = startTurn > 0 ? startOffset : 0f;
@@ -118,22 +124,22 @@ namespace NEKOLOGICAL.nLineRenderer
 
         // Only the line from the inner corner through the point takes the point's color and u. On each side of it, each edge
         // runs evenly from there to the knot, so the outer edge also spreads the arc over its neighbouring straight part.
-        void AddCorner(List<Vector3> positions, List<Color> pointColors, List<bool> corners, int i, float distance, int inRight, int inLeft, int outRight, int outLeft)
+        void AddCorner(int i, float distance, int inRight, int inLeft, int outRight, int outLeft)
         {
             Vector3 position = positions[i];
             Vector3 normal = pointNormals[i];
             Vector3 inDirection = (position - positions[i - 1]).normalized;
             Vector3 outDirection = (positions[i + 1] - position).normalized;
-            bool turnsLeft = Turn(positions, i) > 0;
+            bool turnsLeft = Turn(i) > 0;
             float side = turnsLeft ? 1f : -1f;
             Vector3 outerIn = Vector3.Cross(normal, inDirection).normalized * side;
             Vector3 outerOut = Vector3.Cross(normal, outDirection).normalized * side;
             float angle = Vector3.SignedAngle(outerIn, outerOut, -normal);
 
-            float innerOffset = InnerOffset(positions, i);
+            float innerOffset = InnerOffset(i);
             float halfAngle = Mathf.Abs(angle) * 0.5f * Mathf.Deg2Rad;
             // Taken from the same angle as the offset, so a nearly straight corner cannot pair an offset with a zero sine.
-            float innerDistance = innerOffset > 0f ? innerOffset / Mathf.Sin(MiterHalfAngle(positions, i)) : half;
+            float innerDistance = innerOffset > 0f ? innerOffset / Mathf.Sin(MiterHalfAngle(i)) : half;
             int inner = AddVertex(position - (outerIn + outerOut).normalized * innerDistance, normal, distance, turnsLeft ? 1f : 0f, pointColors[i]);
             // The arc fans out from the corner point itself so v grows with the distance from the centerline
             // and the edges keep their thickness around the arc.
@@ -193,34 +199,34 @@ namespace NEKOLOGICAL.nLineRenderer
 
         // Where the inner edges meet, measured along the segments, shrunk in proportion with the neighbouring corners
         // when together they would not fit on a segment.
-        float InnerOffset(List<Vector3> positions, int i)
+        float InnerOffset(int i)
         {
-            float offset = MiterOffset(positions, i);
+            float offset = MiterOffset(i);
             if (offset == 0f)
             {
                 return 0f;
             }
-            float inFit = Vector3.Distance(positions[i - 1], positions[i]) / (MiterOffset(positions, i - 1) + offset);
-            float outFit = Vector3.Distance(positions[i], positions[i + 1]) / (offset + MiterOffset(positions, i + 1));
+            float inFit = Vector3.Distance(positions[i - 1], positions[i]) / (MiterOffset(i - 1) + offset);
+            float outFit = Vector3.Distance(positions[i], positions[i + 1]) / (offset + MiterOffset(i + 1));
             return offset * Mathf.Min(1f, inFit, outFit);
         }
 
-        float MiterOffset(List<Vector3> positions, int i)
+        float MiterOffset(int i)
         {
             if (i == 0 || i == positions.Count - 1)
             {
                 return 0f;
             }
-            return half * Mathf.Tan(MiterHalfAngle(positions, i));
+            return half * Mathf.Tan(MiterHalfAngle(i));
         }
 
-        static float MiterHalfAngle(List<Vector3> positions, int i)
+        float MiterHalfAngle(int i)
         {
             float turn = Vector3.Angle(positions[i] - positions[i - 1], positions[i + 1] - positions[i]);
             return Mathf.Min(turn, MaxTurn) * 0.5f * Mathf.Deg2Rad;
         }
 
-        int Turn(List<Vector3> positions, int i)
+        int Turn(int i)
         {
             if (i == 0 || i == positions.Count - 1)
             {

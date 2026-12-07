@@ -4,47 +4,6 @@ using UnityEngine.Rendering;
 
 namespace NEKOLOGICAL.nLineRenderer
 {
-    public enum LineInterpolation
-    {
-        Linear,
-        Curve,
-    }
-
-    public enum LineFadeMode
-    {
-        Point,
-        Length,
-    }
-
-    public enum LineFacing
-    {
-        // Faces -Z of the transform, like LineRenderer's TransformZ alignment.
-        TransformZ,
-        // Faces the given camera, or the main one, rebuilt only when it moves.
-        Camera,
-        // Faces whichever camera is rendering, rebuilt for each one like LineRenderer's View alignment.
-        View,
-    }
-
-    [Serializable]
-    public struct LinePoint
-    {
-        public Vector3 position;
-        public Color color;
-        // Where the point sits on the curve's own axis, like a key's time in AnimationCurve; it sets how fast the curve
-        // passes through. Must rise from point to point.
-        public float time;
-        public LineInterpolation mode;
-
-        public LinePoint(Vector3 position, Color color, float time, LineInterpolation mode)
-        {
-            this.position = position;
-            this.color = color;
-            this.time = time;
-            this.mode = mode;
-        }
-    }
-
     [ExecuteAlways]
     [RequireComponent(typeof(MeshFilter), typeof(MeshRenderer))]
     public class NLineRenderer : MonoBehaviour
@@ -55,7 +14,7 @@ namespace NEKOLOGICAL.nLineRenderer
         [SerializeField] LinePoint[] m_Points =
         {
             new(Vector3.zero, Color.white, 0f, LineInterpolation.Linear),
-            new(Vector3.forward, Color.white, 1f, LineInterpolation.Linear),
+            new(Vector3.right, Color.white, 1f, LineInterpolation.Linear),
         };
         [SerializeField] LineFacing m_Facing;
         [SerializeField] Camera m_Camera;
@@ -115,7 +74,7 @@ namespace NEKOLOGICAL.nLineRenderer
             }
         }
 
-        // The camera Camera facing turns to; null means Camera.main.
+        // Used by LineFacing.Camera; null means Camera.main.
         public Camera facingCamera
         {
             get => m_Camera;
@@ -368,7 +327,7 @@ namespace NEKOLOGICAL.nLineRenderer
             path.Fade(m_FadeMode, m_VisibleStart, m_VisibleEnd, m_FadeIn, m_FadeOut);
         }
 
-        void BuildMesh() => builder.Build(path.Positions, path.Colors, path.Normals, path.Corners, m_Width, m_AngleDivisions, mesh);
+        void BuildMesh() => builder.Build(path, m_Width, m_AngleDivisions, mesh);
 
         void OnDrawGizmosSelected()
         {
