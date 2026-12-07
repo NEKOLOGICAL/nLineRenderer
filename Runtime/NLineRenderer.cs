@@ -9,6 +9,12 @@ namespace NEKOLOGICAL.nLineRenderer
         Curve,
     }
 
+    public enum LineFadeMode
+    {
+        Point,
+        Length,
+    }
+
     [ExecuteAlways]
     [RequireComponent(typeof(MeshFilter), typeof(MeshRenderer))]
     public class NLineRenderer : MonoBehaviour
@@ -18,6 +24,11 @@ namespace NEKOLOGICAL.nLineRenderer
         [SerializeField] Vector3[] positions = { Vector3.zero, Vector3.forward };
         [SerializeField] Color[] colors = { Color.white, Color.white };
         [SerializeField] float[] times = { 0f, 1f };
+        [SerializeField] LineFadeMode lineFadeMode;
+        [SerializeField, Range(0f, 1f)] float visibleStart;
+        [SerializeField, Range(0f, 1f)] float visibleEnd = 1f;
+        [SerializeField, Range(0f, 1f)] float fadeIn;
+        [SerializeField, Range(0f, 1f)] float fadeOut;
 
         readonly LinePath path = new();
         readonly LineMeshBuilder builder = new();
@@ -42,6 +53,26 @@ namespace NEKOLOGICAL.nLineRenderer
                 lineInterpolation = value;
                 dirty = true;
             }
+        }
+
+        public LineFadeMode fadeMode
+        {
+            get => lineFadeMode;
+            set
+            {
+                lineFadeMode = value;
+                dirty = true;
+            }
+        }
+
+        // All four run from 0 at the start of the line to 1 at its end, measured as fadeMode says.
+        public void SetFade(float start, float end, float fadeIn, float fadeOut)
+        {
+            visibleStart = start;
+            visibleEnd = end;
+            this.fadeIn = fadeIn;
+            this.fadeOut = fadeOut;
+            dirty = true;
         }
 
         public int positionCount
@@ -167,6 +198,7 @@ namespace NEKOLOGICAL.nLineRenderer
             {
                 dirty = false;
                 path.Build(positions, colors, times, lineInterpolation);
+                path.Fade(lineFadeMode, visibleStart, visibleEnd, fadeIn, fadeOut);
                 builder.Build(path.Positions, path.Colors, lineWidth, mesh);
             }
         }

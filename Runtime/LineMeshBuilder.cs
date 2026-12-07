@@ -126,7 +126,8 @@ namespace NEKOLOGICAL.nLineRenderer
 
             float innerOffset = InnerOffset(positions, i);
             float halfAngle = Mathf.Abs(angle) * 0.5f * Mathf.Deg2Rad;
-            float innerDistance = innerOffset > 0f ? innerOffset / Mathf.Sin(halfAngle) : half;
+            // Taken from the same angle as the offset, so a nearly straight corner cannot pair an offset with a zero sine.
+            float innerDistance = innerOffset > 0f ? innerOffset / Mathf.Sin(MiterHalfAngle(positions, i)) : half;
             int inner = AddVertex(position - (outerIn + outerOut).normalized * innerDistance, distance, turnsLeft ? 1f : 0f, pointColors[i]);
             // The arc fans out from the corner point itself so v grows with the distance from the centerline
             // and the edges keep their thickness around the arc.
@@ -201,8 +202,13 @@ namespace NEKOLOGICAL.nLineRenderer
             {
                 return 0f;
             }
+            return half * Mathf.Tan(MiterHalfAngle(positions, i));
+        }
+
+        static float MiterHalfAngle(List<Vector3> positions, int i)
+        {
             float turn = Vector3.Angle(positions[i] - positions[i - 1], positions[i + 1] - positions[i]);
-            return half * Mathf.Tan(Mathf.Min(turn, MaxTurn) * 0.5f * Mathf.Deg2Rad);
+            return Mathf.Min(turn, MaxTurn) * 0.5f * Mathf.Deg2Rad;
         }
 
         static int Turn(List<Vector3> positions, int i)
