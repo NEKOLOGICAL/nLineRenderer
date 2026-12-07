@@ -23,26 +23,28 @@ namespace NEKOLOGICAL.nLineRenderer
         float fadeInLength;
         float fadeOutLength;
 
-        public void Build(Vector3[] positions, Color[] colors, float[] times, LineInterpolation[] modes, float lengthDivisions)
+        public void Build(LinePoint[] points, float lengthDivisions)
         {
             samplePositions.Clear();
             sampleColors.Clear();
             sampleTimes.Clear();
             sampleCorners.Clear();
-            int last = positions.Length - 1;
+            int last = points.Length - 1;
             for (int i = 0; i < last; i++)
             {
-                AddSample(positions[i], colors[i], times[i], modes[i] == LineInterpolation.Linear);
-                if (modes[i] == LineInterpolation.Linear && modes[i + 1] == LineInterpolation.Linear)
+                LinePoint point = points[i];
+                LinePoint next = points[i + 1];
+                AddSample(point.position, point.color, point.time, point.mode == LineInterpolation.Linear);
+                if (point.mode == LineInterpolation.Linear && next.mode == LineInterpolation.Linear)
                 {
                     continue;
                 }
 
-                float duration = times[i + 1] - times[i];
-                Vector3 start = positions[i];
-                Vector3 end = positions[i + 1];
-                Vector3 startTangent = OutTangent(positions, times, modes, i) * duration;
-                Vector3 endTangent = InTangent(positions, times, modes, i + 1) * duration;
+                float duration = next.time - point.time;
+                Vector3 start = point.position;
+                Vector3 end = next.position;
+                Vector3 startTangent = OutTangent(points, i) * duration;
+                Vector3 endTangent = InTangent(points, i + 1) * duration;
 
                 // The Bezier control polygon is never shorter than the curve, so sampling by it never falls short.
                 float length = (startTangent / 3f).magnitude + (end - endTangent / 3f - start - startTangent / 3f).magnitude + (endTangent / 3f).magnitude;
@@ -50,12 +52,12 @@ namespace NEKOLOGICAL.nLineRenderer
                 for (int s = 1; s < steps; s++)
                 {
                     float t = (float)s / steps;
-                    AddSample(Hermite(start, startTangent, end, endTangent, t), Color.Lerp(colors[i], colors[i + 1], t), times[i] + duration * t, false);
+                    AddSample(Hermite(start, startTangent, end, endTangent, t), Color.Lerp(point.color, next.color, t), point.time + duration * t, false);
                 }
             }
             if (last >= 0)
             {
-                AddSample(positions[last], colors[last], times[last], modes[last] == LineInterpolation.Linear);
+                AddSample(points[last].position, points[last].color, points[last].time, points[last].mode == LineInterpolation.Linear);
             }
         }
 
@@ -178,25 +180,25 @@ namespace NEKOLOGICAL.nLineRenderer
 
         // Per component, like AnimationCurve keys: a Curve point takes the mean of its neighbouring slopes,
         // a Linear point points each side straight at its neighbour.
-        internal static Vector3 InTangent(Vector3[] positions, float[] times, LineInterpolation[] modes, int i)
+        internal static Vector3 InTangent(LinePoint[] points, int i)
         {
-            if (modes[i] == LineInterpolation.Linear || i == positions.Length - 1)
+            if (points[i].mode == LineInterpolation.Linear || i == points.Length - 1)
             {
-                return Slope(positions, times, i - 1);
+                return Slope(points, i - 1);
             }
-            return (Slope(positions, times, i - 1) + Slope(positions, times, i)) * 0.5f;
+            return (Slope(points, i - 1) + Slope(points, i)) * 0.5f;
         }
 
-        internal static Vector3 OutTangent(Vector3[] positions, float[] times, LineInterpolation[] modes, int i)
+        internal static Vector3 OutTangent(LinePoint[] points, int i)
         {
-            if (modes[i] == LineInterpolation.Linear || i == 0)
+            if (points[i].mode == LineInterpolation.Linear || i == 0)
             {
-                return Slope(positions, times, i);
+                return Slope(points, i);
             }
-            return (Slope(positions, times, i - 1) + Slope(positions, times, i)) * 0.5f;
+            return (Slope(points, i - 1) + Slope(points, i)) * 0.5f;
         }
 
-        static Vector3 Slope(Vector3[] positions, float[] times, int i) => (positions[i + 1] - positions[i]) / (times[i + 1] - times[i]);
+        static Vector3 Slope(LinePoint[] points, int i) => (points[i + 1].position - points[i].position) / (points[i + 1].time - points[i].time);
 
         static Vector3 Hermite(Vector3 start, Vector3 startTangent, Vector3 end, Vector3 endTangent, float t)
         {

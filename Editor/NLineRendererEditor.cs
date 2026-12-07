@@ -1,4 +1,5 @@
 using UnityEditor;
+using UnityEditorInternal;
 using UnityEngine;
 
 namespace NEKOLOGICAL.nLineRenderer.Editor
@@ -10,6 +11,24 @@ namespace NEKOLOGICAL.nLineRenderer.Editor
         static bool pointsOpen = true;
         static bool facingOpen = true;
         static bool fadeOpen = true;
+
+        ReorderableList points;
+
+        // Drawn without the array's own foldout and header, so the section is the only title above the points.
+        void OnEnable()
+        {
+            SerializedProperty property = serializedObject.FindProperty("m_Points");
+            points = new ReorderableList(serializedObject, property, true, false, true, true)
+            {
+                elementHeightCallback = index => EditorGUI.GetPropertyHeight(property.GetArrayElementAtIndex(index)) + 4f,
+                drawElementCallback = (rect, index, active, focused) =>
+                {
+                    rect.y += 2f;
+                    rect.height -= 4f;
+                    EditorGUI.PropertyField(rect, property.GetArrayElementAtIndex(index), new GUIContent($"Point {index}"));
+                },
+            };
+        }
 
         public override void OnInspectorGUI()
         {
@@ -24,10 +43,7 @@ namespace NEKOLOGICAL.nLineRenderer.Editor
 
             if (Section("Points", ref pointsOpen))
             {
-                Field("m_Positions");
-                Field("m_Colors");
-                Field("m_Times");
-                Field("m_Modes");
+                points.DoLayoutList();
             }
 
             if (Section("Facing", ref facingOpen))
@@ -51,7 +67,6 @@ namespace NEKOLOGICAL.nLineRenderer.Editor
             serializedObject.ApplyModifiedProperties();
         }
 
-        // A plain foldout in the header style, since foldout header groups cannot hold the arrays' own foldouts.
         static bool Section(string label, ref bool open)
         {
             open = EditorGUILayout.Foldout(open, label, true, EditorStyles.foldoutHeader);

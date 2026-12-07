@@ -26,6 +26,25 @@ namespace NEKOLOGICAL.nLineRenderer
         View,
     }
 
+    [Serializable]
+    public struct LinePoint
+    {
+        public Vector3 position;
+        public Color color;
+        // Where the point sits on the curve's own axis, like a key's time in AnimationCurve; it sets how fast the curve
+        // passes through. Must rise from point to point.
+        public float time;
+        public LineInterpolation mode;
+
+        public LinePoint(Vector3 position, Color color, float time, LineInterpolation mode)
+        {
+            this.position = position;
+            this.color = color;
+            this.time = time;
+            this.mode = mode;
+        }
+    }
+
     [ExecuteAlways]
     [RequireComponent(typeof(MeshFilter), typeof(MeshRenderer))]
     public class NLineRenderer : MonoBehaviour
@@ -33,10 +52,11 @@ namespace NEKOLOGICAL.nLineRenderer
         [SerializeField] float m_Width = 1f;
         [SerializeField, Min(0f)] float m_LengthDivisions = 4f;
         [SerializeField, Range(0, 24)] int m_AngleDivisions = 6;
-        [SerializeField] Vector3[] m_Positions = { Vector3.zero, Vector3.forward };
-        [SerializeField] Color[] m_Colors = { Color.white, Color.white };
-        [SerializeField] float[] m_Times = { 0f, 1f };
-        [SerializeField] LineInterpolation[] m_Modes = { LineInterpolation.Linear, LineInterpolation.Linear };
+        [SerializeField] LinePoint[] m_Points =
+        {
+            new(Vector3.zero, Color.white, 0f, LineInterpolation.Linear),
+            new(Vector3.forward, Color.white, 1f, LineInterpolation.Linear),
+        };
         [SerializeField] LineFacing m_Facing;
         [SerializeField] Camera m_Camera;
         [SerializeField] LineFadeMode m_FadeMode;
@@ -50,6 +70,7 @@ namespace NEKOLOGICAL.nLineRenderer
         Mesh mesh;
         bool dirty;
         Vector3 facedViewer;
+        int validatedCount;
 
         public float width
         {
@@ -123,117 +144,144 @@ namespace NEKOLOGICAL.nLineRenderer
 
         public int positionCount
         {
-            get => m_Positions.Length;
+            get => m_Points.Length;
             set
             {
-                Array.Resize(ref m_Positions, value);
-                ResizePointData();
+                int oldCount = m_Points.Length;
+                Array.Resize(ref m_Points, value);
+                for (int i = oldCount; i < value; i++)
+                {
+                    m_Points[i] = new LinePoint(Vector3.zero, Color.white, 0f, LineInterpolation.Linear);
+                }
+                RaiseTimes();
                 dirty = true;
             }
         }
 
-        public Vector3 GetPosition(int index) => m_Positions[index];
+        public Vector3 GetPosition(int index) => m_Points[index].position;
 
         public void SetPosition(int index, Vector3 position)
         {
-            m_Positions[index] = position;
+            m_Points[index].position = position;
             dirty = true;
         }
 
         public int GetPositions(Vector3[] positions)
         {
-            int count = Math.Min(positions.Length, m_Positions.Length);
-            Array.Copy(m_Positions, positions, count);
+            int count = Math.Min(positions.Length, m_Points.Length);
+            for (int i = 0; i < count; i++)
+            {
+                positions[i] = m_Points[i].position;
+            }
             return count;
         }
 
         public void SetPositions(Vector3[] positions)
         {
-            Array.Copy(positions, m_Positions, Math.Min(positions.Length, m_Positions.Length));
+            int count = Math.Min(positions.Length, m_Points.Length);
+            for (int i = 0; i < count; i++)
+            {
+                m_Points[i].position = positions[i];
+            }
             dirty = true;
         }
 
-        public Color GetColor(int index) => m_Colors[index];
+        public Color GetColor(int index) => m_Points[index].color;
 
         public void SetColor(int index, Color color)
         {
-            m_Colors[index] = color;
+            m_Points[index].color = color;
             dirty = true;
         }
 
         public int GetColors(Color[] colors)
         {
-            int count = Math.Min(colors.Length, m_Colors.Length);
-            Array.Copy(m_Colors, colors, count);
+            int count = Math.Min(colors.Length, m_Points.Length);
+            for (int i = 0; i < count; i++)
+            {
+                colors[i] = m_Points[i].color;
+            }
             return count;
         }
 
         public void SetColors(Color[] colors)
         {
-            Array.Copy(colors, m_Colors, Math.Min(colors.Length, m_Colors.Length));
+            int count = Math.Min(colors.Length, m_Points.Length);
+            for (int i = 0; i < count; i++)
+            {
+                m_Points[i].color = colors[i];
+            }
             dirty = true;
         }
 
-        public float GetTime(int index) => m_Times[index];
+        public float GetTime(int index) => m_Points[index].time;
 
         public void SetTime(int index, float time)
         {
-            m_Times[index] = time;
+            m_Points[index].time = time;
             dirty = true;
         }
 
         public int GetTimes(float[] times)
         {
-            int count = Math.Min(times.Length, m_Times.Length);
-            Array.Copy(m_Times, times, count);
+            int count = Math.Min(times.Length, m_Points.Length);
+            for (int i = 0; i < count; i++)
+            {
+                times[i] = m_Points[i].time;
+            }
             return count;
         }
 
         public void SetTimes(float[] times)
         {
-            Array.Copy(times, m_Times, Math.Min(times.Length, m_Times.Length));
+            int count = Math.Min(times.Length, m_Points.Length);
+            for (int i = 0; i < count; i++)
+            {
+                m_Points[i].time = times[i];
+            }
             dirty = true;
         }
 
-        public LineInterpolation GetMode(int index) => m_Modes[index];
+        public LineInterpolation GetMode(int index) => m_Points[index].mode;
 
         public void SetMode(int index, LineInterpolation mode)
         {
-            m_Modes[index] = mode;
+            m_Points[index].mode = mode;
             dirty = true;
         }
 
         public int GetModes(LineInterpolation[] modes)
         {
-            int count = Math.Min(modes.Length, m_Modes.Length);
-            Array.Copy(m_Modes, modes, count);
+            int count = Math.Min(modes.Length, m_Points.Length);
+            for (int i = 0; i < count; i++)
+            {
+                modes[i] = m_Points[i].mode;
+            }
             return count;
         }
 
         public void SetModes(LineInterpolation[] modes)
         {
-            Array.Copy(modes, m_Modes, Math.Min(modes.Length, m_Modes.Length));
+            int count = Math.Min(modes.Length, m_Points.Length);
+            for (int i = 0; i < count; i++)
+            {
+                m_Points[i].mode = modes[i];
+            }
             dirty = true;
         }
 
-        // New points get white and the time after the last one, so a line set up by positions alone runs 0, 1, 2, ...
-        void ResizePointData()
+        // A point added to the list copies its neighbour's time, which would leave a segment no time to pass, so each
+        // point that does not come after the one before it is moved to one after it.
+        void RaiseTimes()
         {
-            int oldColors = m_Colors.Length;
-            Array.Resize(ref m_Colors, m_Positions.Length);
-            for (int i = oldColors; i < m_Colors.Length; i++)
+            for (int i = 1; i < m_Points.Length; i++)
             {
-                m_Colors[i] = Color.white;
+                if (m_Points[i].time <= m_Points[i - 1].time)
+                {
+                    m_Points[i].time = m_Points[i - 1].time + 1f;
+                }
             }
-
-            int oldTimes = m_Times.Length;
-            Array.Resize(ref m_Times, m_Positions.Length);
-            for (int i = oldTimes; i < m_Times.Length; i++)
-            {
-                m_Times[i] = i == 0 ? 0f : m_Times[i - 1] + 1f;
-            }
-
-            Array.Resize(ref m_Modes, m_Positions.Length);
+            validatedCount = m_Points.Length;
         }
 
         void OnEnable()
@@ -259,9 +307,13 @@ namespace NEKOLOGICAL.nLineRenderer
             }
         }
 
+        // Only when points were added or removed, so a time being typed in is not pushed around on the way.
         void OnValidate()
         {
-            ResizePointData();
+            if (m_Points.Length != validatedCount)
+            {
+                RaiseTimes();
+            }
             dirty = true;
         }
 
@@ -312,7 +364,7 @@ namespace NEKOLOGICAL.nLineRenderer
         void BuildPath()
         {
             dirty = false;
-            path.Build(m_Positions, m_Colors, m_Times, m_Modes, m_LengthDivisions);
+            path.Build(m_Points, m_LengthDivisions);
             path.Fade(m_FadeMode, m_VisibleStart, m_VisibleEnd, m_FadeIn, m_FadeOut);
         }
 
@@ -322,26 +374,26 @@ namespace NEKOLOGICAL.nLineRenderer
         {
             Gizmos.matrix = transform.localToWorldMatrix;
             Gizmos.color = Color.cyan;
-            for (int i = 1; i < m_Positions.Length; i++)
+            for (int i = 1; i < m_Points.Length; i++)
             {
-                Gizmos.DrawLine(m_Positions[i - 1], m_Positions[i]);
+                Gizmos.DrawLine(m_Points[i - 1].position, m_Points[i].position);
             }
 
             // The Bezier control points of each curved segment, like the key handles of the curve editor.
             Gizmos.color = Color.yellow;
             float handleSize = m_Width * 0.1f;
-            for (int i = 0; i < m_Positions.Length - 1; i++)
+            for (int i = 0; i < m_Points.Length - 1; i++)
             {
-                if (m_Modes[i] == LineInterpolation.Linear && m_Modes[i + 1] == LineInterpolation.Linear)
+                if (m_Points[i].mode == LineInterpolation.Linear && m_Points[i + 1].mode == LineInterpolation.Linear)
                 {
                     continue;
                 }
-                float third = (m_Times[i + 1] - m_Times[i]) / 3f;
-                Vector3 outHandle = m_Positions[i] + LinePath.OutTangent(m_Positions, m_Times, m_Modes, i) * third;
-                Vector3 inHandle = m_Positions[i + 1] - LinePath.InTangent(m_Positions, m_Times, m_Modes, i + 1) * third;
-                Gizmos.DrawLine(m_Positions[i], outHandle);
+                float third = (m_Points[i + 1].time - m_Points[i].time) / 3f;
+                Vector3 outHandle = m_Points[i].position + LinePath.OutTangent(m_Points, i) * third;
+                Vector3 inHandle = m_Points[i + 1].position - LinePath.InTangent(m_Points, i + 1) * third;
+                Gizmos.DrawLine(m_Points[i].position, outHandle);
                 Gizmos.DrawWireSphere(outHandle, handleSize);
-                Gizmos.DrawLine(m_Positions[i + 1], inHandle);
+                Gizmos.DrawLine(m_Points[i + 1].position, inHandle);
                 Gizmos.DrawWireSphere(inHandle, handleSize);
             }
         }
