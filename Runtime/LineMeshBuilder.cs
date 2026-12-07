@@ -5,17 +5,17 @@ namespace NEKOLOGICAL.nLineRenderer
 {
     internal class LineMeshBuilder
     {
-        const float Width = 1f;
-        const float Half = Width * 0.5f;
-        const float MiterLimit = 3f;
         const float ArcStep = 15f;
+        const float MaxTurn = 179f;
 
         readonly List<Vector3> vertices = new();
         readonly List<Vector3> normals = new();
         readonly List<Vector2> uvs = new();
+        readonly List<Color> colors = new();
         readonly List<int> triangles = new();
+        float half;
 
-        public void Build(Vector3[] positions, Mesh mesh)
+        public void Build(Vector3[] positions, Color[] pointColors, float width, Mesh mesh)
         {
             mesh.Clear();
             if (positions.Length < 2)
@@ -26,74 +26,132 @@ namespace NEKOLOGICAL.nLineRenderer
             vertices.Clear();
             normals.Clear();
             uvs.Clear();
+            colors.Clear();
             triangles.Clear();
+            half = width * 0.5f;
 
             int last = positions.Length - 1;
-            int previousRight = 0;
-            int previousLeft = 0;
+            var (startRight, startLeft) = AddPair(positions[0], positions[1] - positions[0], 0f, pointColors[0]);
+            var knots = AddKnots(positions, pointColors, 1, 0f);
+            AddQuad(startRight, startLeft, knots.startRight, knots.startLeft, -1);
             float distance = 0f;
-            for (int i = 0; i <= last; i++)
+            for (int i = 1; i <= last; i++)
             {
-                Vector3 position = positions[i];
-                if (i > 0)
+                if (knots.startRight != knots.endRight)
                 {
-                    distance += Vector3.Distance(positions[i - 1], position);
+                    AddQuad(knots.startRight, knots.startLeft, knots.endRight, knots.endLeft, -1);
                 }
 
-                var (inRight, inLeft, outRight, outLeft) = i == 0 ? AddEnd(position, positions[1] - position, distance)
-                    : i == last ? AddEnd(position, position - positions[i - 1], distance)
-                    : AddCorner(positions[i - 1], position, positions[i + 1], distance);
-
-                if (i > 0)
+                distance += Vector3.Distance(positions[i - 1], positions[i]);
+                if (i == last)
                 {
-                    AddTriangle(previousRight, previousLeft, inRight);
-                    AddTriangle(previousLeft, inLeft, inRight);
+                    var (right, left) = AddPair(positions[i], positions[i] - positions[i - 1], distance, pointColors[i]);
+                    AddQuad(knots.endRight, knots.endLeft, right, left, -1);
+                    break;
                 }
-                previousRight = outRight;
-                previousLeft = outLeft;
+
+                var next = AddKnots(positions, pointColors, i + 1, distance);
+                AddCorner(positions, pointColors, i, distance, knots.endRight, knots.endLeft, next.startRight, next.startLeft);
+                knots = next;
             }
 
             mesh.SetVertices(vertices);
             mesh.SetNormals(normals);
             mesh.SetUVs(0, uvs);
+            mesh.SetColors(colors);
             mesh.SetTriangles(triangles, 0);
         }
 
-        (int inRight, int inLeft, int outRight, int outLeft) AddEnd(Vector3 position, Vector3 direction, float distance)
+        (int right, int left) AddPair(Vector3 position, Vector3 direction, float distance, Color color)
         {
-            Vector3 right = Vector3.Cross(direction, Vector3.forward).normalized * Half;
-            int r = AddVertex(position + right, distance, 0f);
-            int l = AddVertex(position - right, distance, 1f);
-            return (r, l, r, l);
+            Vector3 right = Vector3.Cross(direction, Vector3.forward).normalized * half;
+            return (AddVertex(position + right, distance, 0f, color), AddVertex(position - right, distance, 1f, color));
         }
 
-        (int inRight, int inLeft, int outRight, int outLeft) AddCorner(Vector3 previous, Vector3 position, Vector3 next, float distance)
+        // The inner edge has no length at a corner, so the inner corner takes the point's color and u, and the change the
+        // centerline makes around the corner is caught up on the inner edge between it and a knot at twice its offset;
+        // between the knots both edges follow the centerline exactly. When the knots of both ends do not fit on the segment
+        // they merge into one, and its ends slide along each edge towards where the catch-up spreads evenly over that edge.
+        (int startRight, int startLeft, int endRight, int endLeft) AddKnots(Vector3[] positions, Color[] pointColors, int end, float distance)
         {
-            Vector3 inDirection = (position - previous).normalized;
-            Vector3 outDirection = (next - position).normalized;
-            bool turnsLeft = Vector3.Dot(Vector3.Cross(inDirection, outDirection), Vector3.forward) >= 0f;
+            Vector3 start = positions[end - 1];
+            Vector3 segment = positions[end] - start;
+            float length = segment.magnitude;
+            Vector3 direction = segment / length;
+            Vector3 right = Vector3.Cross(direction, Vector3.forward).normalized * half;
+
+            float startOffset = InnerOffset(positions, end - 1);
+            float endOffset = InnerOffset(positions, end);
+            float sum = startOffset + endOffset;
+            float scale = sum > 0f ? Mathf.Min(2f, length / sum) : 2f;
+            float spread = sum > 0f ? Mathf.Clamp01(2f - length / sum) : 0f;
+            int startTurn = Turn(positions, end - 1);
+            int endTurn = Turn(positions, end);
+            float rightFrom = startTurn < 0 ? startOffset : 0f;
+            float rightTo = endTurn < 0 ? length - endOffset : length;
+            float leftFrom = startTurn > 0 ? startOffset : 0f;
+            float leftTo = endTurn > 0 ? length - endOffset : length;
+
+            (int, int) AddKnot(float at)
+            {
+                float t = at / length;
+                float rightAt = Mathf.Lerp(at, Mathf.Lerp(rightFrom, rightTo, t), spread);
+                float leftAt = Mathf.Lerp(at, Mathf.Lerp(leftFrom, leftTo, t), spread);
+                Color color = Color.Lerp(pointColors[end - 1], pointColors[end], t);
+                return (AddVertex(start + direction * rightAt + right, distance + at, 0f, color),
+                    AddVertex(start + direction * leftAt - right, distance + at, 1f, color));
+            }
+
+            var (startRight, startLeft) = AddKnot(startOffset * scale);
+            if (spread > 0f)
+            {
+                return (startRight, startLeft, startRight, startLeft);
+            }
+            var (endRight, endLeft) = AddKnot(length - endOffset * scale);
+            return (startRight, startLeft, endRight, endLeft);
+        }
+
+        // Only the line from the inner corner through the point takes the point's color and u. On each side of it, each edge
+        // runs evenly from there to the knot, so the outer edge also spreads the arc over its neighbouring straight part.
+        void AddCorner(Vector3[] positions, Color[] pointColors, int i, float distance, int inRight, int inLeft, int outRight, int outLeft)
+        {
+            Vector3 position = positions[i];
+            Vector3 inDirection = (position - positions[i - 1]).normalized;
+            Vector3 outDirection = (positions[i + 1] - position).normalized;
+            bool turnsLeft = Turn(positions, i) > 0;
             float side = turnsLeft ? 1f : -1f;
             Vector3 outerIn = Vector3.Cross(inDirection, Vector3.forward).normalized * side;
             Vector3 outerOut = Vector3.Cross(outDirection, Vector3.forward).normalized * side;
-
             float angle = Vector3.SignedAngle(outerIn, outerOut, Vector3.forward);
-            float scale = Mathf.Min(1f / Mathf.Cos(angle * 0.5f * Mathf.Deg2Rad), MiterLimit);
-            Vector3 corner = position - (outerIn + outerOut).normalized * (Half * scale);
-            float innerV = turnsLeft ? 1f : 0f;
-            // The inner corner sits off the corner point along each segment, so each segment gets its own copy
-            // with u measured along that segment; otherwise the whole segment's texture shears.
-            int innerIn = AddVertex(corner, distance + Vector3.Dot(corner - position, inDirection), innerV);
-            int innerOut = AddVertex(corner, distance + Vector3.Dot(corner - position, outDirection), innerV);
+
+            float innerOffset = InnerOffset(positions, i);
+            float halfAngle = Mathf.Abs(angle) * 0.5f * Mathf.Deg2Rad;
+            float innerDistance = innerOffset > 0f ? innerOffset / Mathf.Sin(halfAngle) : half;
+            int inner = AddVertex(position - (outerIn + outerOut).normalized * innerDistance, distance, turnsLeft ? 1f : 0f, pointColors[i]);
             // The arc fans out from the corner point itself so v grows with the distance from the centerline
             // and the edges keep their thickness around the arc.
-            int center = AddVertex(position, distance, 0.5f);
+            int center = AddVertex(position, distance, 0.5f, pointColors[i]);
 
-            int steps = Mathf.CeilToInt(Mathf.Abs(angle) / ArcStep);
+            int outerInKnot = turnsLeft ? inRight : inLeft;
+            int outerOutKnot = turnsLeft ? outRight : outLeft;
+            float inCatch = distance - uvs[outerInKnot].x;
+            float outCatch = uvs[outerOutKnot].x - distance;
+            float halfArc = half * halfAngle;
+            float inOuter = Vector3.Dot(position - vertices[outerInKnot], inDirection) + halfArc;
+            float outOuter = Vector3.Dot(vertices[outerOutKnot] - position, outDirection) + halfArc;
+            float inLength = Vector3.Distance(positions[i - 1], position);
+            float outLength = Vector3.Distance(position, positions[i + 1]);
+
+            int steps = 2 * Mathf.CeilToInt(Mathf.Abs(angle) / (2f * ArcStep));
             int firstArc = vertices.Count;
             for (int k = 0; k <= steps; k++)
             {
-                float t = steps == 0 ? 0f : (float)k / steps;
-                AddVertex(position + Quaternion.AngleAxis(angle * t, Vector3.forward) * outerIn * Half, distance, turnsLeft ? 0f : 1f);
+                float t = steps == 0 ? 0.5f : (float)k / steps;
+                float fromMiddle = (t * 2f - 1f) * halfArc;
+                float offset = fromMiddle < 0f ? inCatch * fromMiddle / inOuter : fromMiddle > 0f ? outCatch * fromMiddle / outOuter : 0f;
+                Color color = offset < 0f ? Color.Lerp(pointColors[i - 1], pointColors[i], 1f + offset / inLength)
+                    : Color.Lerp(pointColors[i], pointColors[i + 1], offset / outLength);
+                AddVertex(position + Quaternion.AngleAxis(angle * t, Vector3.forward) * outerIn * half, distance + offset, turnsLeft ? 0f : 1f, color);
                 if (k > 0)
                 {
                     if (turnsLeft)
@@ -110,22 +168,73 @@ namespace NEKOLOGICAL.nLineRenderer
             int lastArc = firstArc + steps;
             if (turnsLeft)
             {
-                AddTriangle(innerIn, center, firstArc);
-                AddTriangle(innerOut, lastArc, center);
-                return (firstArc, innerIn, lastArc, innerOut);
+                AddQuad(inRight, inLeft, firstArc, inner, inner);
+                AddTriangle(inner, center, firstArc);
+                AddTriangle(inner, lastArc, center);
+                AddQuad(lastArc, inner, outRight, outLeft, inner);
+                return;
             }
 
-            AddTriangle(innerIn, firstArc, center);
-            AddTriangle(innerOut, center, lastArc);
-            return (innerIn, firstArc, innerOut, lastArc);
+            AddQuad(inRight, inLeft, inner, firstArc, inner);
+            AddTriangle(inner, firstArc, center);
+            AddTriangle(inner, center, lastArc);
+            AddQuad(inner, lastArc, outRight, outLeft, inner);
         }
 
-        int AddVertex(Vector3 vertex, float u, float v)
+        // Where the inner edges meet, measured along the segments, shrunk in proportion with the neighbouring corners
+        // when together they would not fit on a segment.
+        float InnerOffset(Vector3[] positions, int i)
+        {
+            float offset = MiterOffset(positions, i);
+            if (offset == 0f)
+            {
+                return 0f;
+            }
+            float inFit = Vector3.Distance(positions[i - 1], positions[i]) / (MiterOffset(positions, i - 1) + offset);
+            float outFit = Vector3.Distance(positions[i], positions[i + 1]) / (offset + MiterOffset(positions, i + 1));
+            return offset * Mathf.Min(1f, inFit, outFit);
+        }
+
+        float MiterOffset(Vector3[] positions, int i)
+        {
+            if (i == 0 || i == positions.Length - 1)
+            {
+                return 0f;
+            }
+            float turn = Vector3.Angle(positions[i] - positions[i - 1], positions[i + 1] - positions[i]);
+            return half * Mathf.Tan(Mathf.Min(turn, MaxTurn) * 0.5f * Mathf.Deg2Rad);
+        }
+
+        static int Turn(Vector3[] positions, int i)
+        {
+            if (i == 0 || i == positions.Length - 1)
+            {
+                return 0;
+            }
+            Vector3 cross = Vector3.Cross(positions[i] - positions[i - 1], positions[i + 1] - positions[i]);
+            return Vector3.Dot(cross, Vector3.forward) >= 0f ? 1 : -1;
+        }
+
+        int AddVertex(Vector3 vertex, float u, float v, Color color)
         {
             vertices.Add(vertex);
             normals.Add(Vector3.back);
             uvs.Add(new Vector2(u, v));
+            colors.Add(color);
             return vertices.Count - 1;
+        }
+
+        // A quad next to an inner corner can be concave there, so it is split from that corner to stay front-facing.
+        void AddQuad(int right0, int left0, int right1, int left1, int pivot)
+        {
+            if (pivot == right0 || pivot == left1)
+            {
+                AddTriangle(right0, left0, left1);
+                AddTriangle(right0, left1, right1);
+                return;
+            }
+            AddTriangle(right0, left0, right1);
+            AddTriangle(left0, left1, right1);
         }
 
         void AddTriangle(int a, int b, int c)

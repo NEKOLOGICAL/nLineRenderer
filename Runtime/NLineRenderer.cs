@@ -7,11 +7,23 @@ namespace NEKOLOGICAL.nLineRenderer
     [RequireComponent(typeof(MeshFilter), typeof(MeshRenderer))]
     public class NLineRenderer : MonoBehaviour
     {
+        [SerializeField] float lineWidth = 1f;
         [SerializeField] Vector3[] positions = { Vector3.zero, Vector3.forward };
+        [SerializeField] Color[] colors = { Color.white, Color.white };
 
         readonly LineMeshBuilder builder = new();
         Mesh mesh;
         bool dirty;
+
+        public float width
+        {
+            get => lineWidth;
+            set
+            {
+                lineWidth = value;
+                dirty = true;
+            }
+        }
 
         public int positionCount
         {
@@ -19,6 +31,7 @@ namespace NEKOLOGICAL.nLineRenderer
             set
             {
                 Array.Resize(ref positions, value);
+                ResizeColors();
                 dirty = true;
             }
         }
@@ -44,6 +57,41 @@ namespace NEKOLOGICAL.nLineRenderer
             dirty = true;
         }
 
+        public Color GetColor(int index) => colors[index];
+
+        public void SetColor(int index, Color color)
+        {
+            colors[index] = color;
+            dirty = true;
+        }
+
+        public int GetColors(Color[] colors)
+        {
+            int count = Math.Min(colors.Length, this.colors.Length);
+            Array.Copy(this.colors, colors, count);
+            return count;
+        }
+
+        public void SetColors(Color[] colors)
+        {
+            Array.Copy(colors, this.colors, Math.Min(colors.Length, this.colors.Length));
+            dirty = true;
+        }
+
+        void ResizeColors()
+        {
+            int oldLength = colors.Length;
+            if (oldLength == positions.Length)
+            {
+                return;
+            }
+            Array.Resize(ref colors, positions.Length);
+            for (int i = oldLength; i < colors.Length; i++)
+            {
+                colors[i] = Color.white;
+            }
+        }
+
         void OnEnable()
         {
             mesh = new Mesh { name = "nLineRenderer", hideFlags = HideFlags.DontSave };
@@ -63,14 +111,18 @@ namespace NEKOLOGICAL.nLineRenderer
             }
         }
 
-        void OnValidate() => dirty = true;
+        void OnValidate()
+        {
+            ResizeColors();
+            dirty = true;
+        }
 
         void LateUpdate()
         {
             if (dirty)
             {
                 dirty = false;
-                builder.Build(positions, mesh);
+                builder.Build(positions, colors, lineWidth, mesh);
             }
         }
 
