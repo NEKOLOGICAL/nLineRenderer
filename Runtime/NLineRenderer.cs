@@ -20,10 +20,12 @@ namespace NEKOLOGICAL.nLineRenderer
     public class NLineRenderer : MonoBehaviour
     {
         [SerializeField] float lineWidth = 1f;
-        [SerializeField] LineInterpolation lineInterpolation;
+        [SerializeField, Min(0f)] float lineLengthDivisions = 4f;
+        [SerializeField, Range(0, 24)] int lineAngleDivisions = 6;
         [SerializeField] Vector3[] positions = { Vector3.zero, Vector3.forward };
         [SerializeField] Color[] colors = { Color.white, Color.white };
         [SerializeField] float[] times = { 0f, 1f };
+        [SerializeField] LineInterpolation[] modes = { LineInterpolation.Linear, LineInterpolation.Linear };
         [SerializeField] LineFadeMode lineFadeMode;
         [SerializeField, Range(0f, 1f)] float visibleStart;
         [SerializeField, Range(0f, 1f)] float visibleEnd = 1f;
@@ -45,12 +47,25 @@ namespace NEKOLOGICAL.nLineRenderer
             }
         }
 
-        public LineInterpolation interpolation
+        // How many pieces a curved segment is split into per unit of length; 0 joins its points with straight lines.
+        public float lengthDivisions
         {
-            get => lineInterpolation;
+            get => lineLengthDivisions;
             set
             {
-                lineInterpolation = value;
+                lineLengthDivisions = Mathf.Max(0f, value);
+                dirty = true;
+            }
+        }
+
+        // How many pieces rounded corners are split into per 90 degrees of turn; 0 cuts corners off straight.
+        // Only corners at Linear points are rounded; a curve is already smooth elsewhere.
+        public int angleDivisions
+        {
+            get => lineAngleDivisions;
+            set
+            {
+                lineAngleDivisions = Mathf.Max(0, value);
                 dirty = true;
             }
         }
@@ -149,6 +164,27 @@ namespace NEKOLOGICAL.nLineRenderer
             dirty = true;
         }
 
+        public LineInterpolation GetMode(int index) => modes[index];
+
+        public void SetMode(int index, LineInterpolation mode)
+        {
+            modes[index] = mode;
+            dirty = true;
+        }
+
+        public int GetModes(LineInterpolation[] modes)
+        {
+            int count = Math.Min(modes.Length, this.modes.Length);
+            Array.Copy(this.modes, modes, count);
+            return count;
+        }
+
+        public void SetModes(LineInterpolation[] modes)
+        {
+            Array.Copy(modes, this.modes, Math.Min(modes.Length, this.modes.Length));
+            dirty = true;
+        }
+
         // New points get white and the time after the last one, so a line set up by positions alone runs 0, 1, 2, ...
         void ResizePointData()
         {
@@ -165,6 +201,8 @@ namespace NEKOLOGICAL.nLineRenderer
             {
                 times[i] = i == 0 ? 0f : times[i - 1] + 1f;
             }
+
+            Array.Resize(ref modes, positions.Length);
         }
 
         void OnEnable()
@@ -197,9 +235,9 @@ namespace NEKOLOGICAL.nLineRenderer
             if (dirty)
             {
                 dirty = false;
-                path.Build(positions, colors, times, lineInterpolation);
+                path.Build(positions, colors, times, modes, lineLengthDivisions);
                 path.Fade(lineFadeMode, visibleStart, visibleEnd, fadeIn, fadeOut);
-                builder.Build(path.Positions, path.Colors, lineWidth, mesh);
+                builder.Build(path.Positions, path.Colors, path.Corners, lineWidth, lineAngleDivisions, mesh);
             }
         }
 

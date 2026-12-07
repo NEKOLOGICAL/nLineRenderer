@@ -5,7 +5,6 @@ namespace NEKOLOGICAL.nLineRenderer
 {
     internal class LineMeshBuilder
     {
-        const float ArcStep = 15f;
         const float MaxTurn = 179f;
 
         readonly List<Vector3> vertices = new();
@@ -14,8 +13,9 @@ namespace NEKOLOGICAL.nLineRenderer
         readonly List<Color> colors = new();
         readonly List<int> triangles = new();
         float half;
+        int angleDivisions;
 
-        public void Build(List<Vector3> positions, List<Color> pointColors, float width, Mesh mesh)
+        public void Build(List<Vector3> positions, List<Color> pointColors, List<bool> corners, float width, int angleDivisions, Mesh mesh)
         {
             mesh.Clear();
             if (positions.Count < 2)
@@ -29,6 +29,7 @@ namespace NEKOLOGICAL.nLineRenderer
             colors.Clear();
             triangles.Clear();
             half = width * 0.5f;
+            this.angleDivisions = angleDivisions;
 
             int last = positions.Count - 1;
             var (startRight, startLeft) = AddPair(positions[0], positions[1] - positions[0], 0f, pointColors[0]);
@@ -51,7 +52,7 @@ namespace NEKOLOGICAL.nLineRenderer
                 }
 
                 var next = AddKnots(positions, pointColors, i + 1, distance);
-                AddCorner(positions, pointColors, i, distance, knots.endRight, knots.endLeft, next.startRight, next.startLeft);
+                AddCorner(positions, pointColors, corners, i, distance, knots.endRight, knots.endLeft, next.startRight, next.startLeft);
                 knots = next;
             }
 
@@ -113,7 +114,7 @@ namespace NEKOLOGICAL.nLineRenderer
 
         // Only the line from the inner corner through the point takes the point's color and u. On each side of it, each edge
         // runs evenly from there to the knot, so the outer edge also spreads the arc over its neighbouring straight part.
-        void AddCorner(List<Vector3> positions, List<Color> pointColors, int i, float distance, int inRight, int inLeft, int outRight, int outLeft)
+        void AddCorner(List<Vector3> positions, List<Color> pointColors, List<bool> corners, int i, float distance, int inRight, int inLeft, int outRight, int outLeft)
         {
             Vector3 position = positions[i];
             Vector3 inDirection = (position - positions[i - 1]).normalized;
@@ -143,7 +144,10 @@ namespace NEKOLOGICAL.nLineRenderer
             float inLength = Vector3.Distance(positions[i - 1], position);
             float outLength = Vector3.Distance(position, positions[i + 1]);
 
-            int steps = 2 * Mathf.CeilToInt(Mathf.Abs(angle) / (2f * ArcStep));
+            // An even count puts a vertex on the middle of the arc, where the point's color is exact.
+            int divisions = corners[i] ? angleDivisions : 0;
+            int steps = divisions > 0 ? 2 * Mathf.CeilToInt(Mathf.Abs(angle) / 180f * divisions)
+                : angle != 0f ? 1 : 0;
             int firstArc = vertices.Count;
             for (int k = 0; k <= steps; k++)
             {

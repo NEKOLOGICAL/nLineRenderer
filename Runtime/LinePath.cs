@@ -5,57 +5,57 @@ namespace NEKOLOGICAL.nLineRenderer
 {
     internal class LinePath
     {
-        const float MaxTurn = 15f;
         const float MinStep = 1e-5f;
 
         public readonly List<Vector3> Positions = new();
         public readonly List<Color> Colors = new();
+        // Whether each point is a sharp corner the mesh may round.
+        public readonly List<bool> Corners = new();
 
         readonly List<Vector3> samplePositions = new();
         readonly List<Color> sampleColors = new();
         readonly List<float> sampleTimes = new();
+        readonly List<bool> sampleCorners = new();
         readonly List<float> sampleMeasures = new();
         float fadeStart;
         float fadeEnd;
         float fadeInLength;
         float fadeOutLength;
 
-        public void Build(Vector3[] positions, Color[] colors, float[] times, LineInterpolation interpolation)
+        public void Build(Vector3[] positions, Color[] colors, float[] times, LineInterpolation[] modes, float lengthDivisions)
         {
             samplePositions.Clear();
             sampleColors.Clear();
             sampleTimes.Clear();
+            sampleCorners.Clear();
             int last = positions.Length - 1;
-            if (interpolation == LineInterpolation.Linear || last < 1)
-            {
-                for (int i = 0; i <= last; i++)
-                {
-                    AddSample(positions[i], colors[i], times[i]);
-                }
-                return;
-            }
-
             for (int i = 0; i < last; i++)
             {
+                AddSample(positions[i], colors[i], times[i], modes[i] == LineInterpolation.Linear);
+                if (modes[i] == LineInterpolation.Linear && modes[i + 1] == LineInterpolation.Linear)
+                {
+                    continue;
+                }
+
                 float duration = times[i + 1] - times[i];
                 Vector3 start = positions[i];
                 Vector3 end = positions[i + 1];
-                Vector3 startTangent = Tangent(positions, times, i) * duration;
-                Vector3 endTangent = Tangent(positions, times, i + 1) * duration;
+                Vector3 startTangent = OutTangent(positions, times, modes, i) * duration;
+                Vector3 endTangent = InTangent(positions, times, modes, i + 1) * duration;
 
-                // The turn of the Bezier control polygon bounds the turn of the curve, so it sets how finely to sample.
-                Vector3 control0 = startTangent / 3f;
-                Vector3 control1 = end - endTangent / 3f - (start + control0);
-                Vector3 control2 = endTangent / 3f;
-                float turn = Vector3.Angle(control0, control1) + Vector3.Angle(control1, control2);
-                int steps = Mathf.Max(1, Mathf.CeilToInt(turn / MaxTurn));
-                for (int s = 0; s < steps; s++)
+                // The Bezier control polygon is never shorter than the curve, so sampling by it never falls short.
+                float length = (startTangent / 3f).magnitude + (end - endTangent / 3f - start - startTangent / 3f).magnitude + (endTangent / 3f).magnitude;
+                int steps = Mathf.Max(1, Mathf.CeilToInt(length * lengthDivisions));
+                for (int s = 1; s < steps; s++)
                 {
                     float t = (float)s / steps;
-                    AddSample(Hermite(start, startTangent, end, endTangent, t), Color.Lerp(colors[i], colors[i + 1], t), times[i] + duration * t);
+                    AddSample(Hermite(start, startTangent, end, endTangent, t), Color.Lerp(colors[i], colors[i + 1], t), times[i] + duration * t, false);
                 }
             }
-            AddSample(positions[last], colors[last], times[last]);
+            if (last >= 0)
+            {
+                AddSample(positions[last], colors[last], times[last], modes[last] == LineInterpolation.Linear);
+            }
         }
 
         // Keeps the part of the path between start and end, with vertices placed exactly where it is cut and where the fades
@@ -64,6 +64,7 @@ namespace NEKOLOGICAL.nLineRenderer
         {
             Positions.Clear();
             Colors.Clear();
+            Corners.Clear();
             if (samplePositions.Count == 0 || start > end)
             {
                 return;
@@ -91,7 +92,7 @@ namespace NEKOLOGICAL.nLineRenderer
                 }
                 if (measure >= start && measure <= end)
                 {
-                    AddVertex(samplePositions[i], sampleColors[i], measure);
+                    AddVertex(samplePositions[i], sampleColors[i], measure, sampleCorners[i]);
                 }
             }
         }
@@ -129,11 +130,11 @@ namespace NEKOLOGICAL.nLineRenderer
             if (previous < at && at < measure)
             {
                 float t = (at - previous) / (measure - previous);
-                AddVertex(Vector3.Lerp(samplePositions[i - 1], samplePositions[i], t), Color.Lerp(sampleColors[i - 1], sampleColors[i], t), at);
+                AddVertex(Vector3.Lerp(samplePositions[i - 1], samplePositions[i], t), Color.Lerp(sampleColors[i - 1], sampleColors[i], t), at, false);
             }
         }
 
-        void AddVertex(Vector3 position, Color color, float measure)
+        void AddVertex(Vector3 position, Color color, float measure, bool corner)
         {
             // Points this close would make a segment without a direction.
             if (Positions.Count > 0 && (position - Positions[Positions.Count - 1]).sqrMagnitude < MinStep * MinStep)
@@ -152,31 +153,38 @@ namespace NEKOLOGICAL.nLineRenderer
             color.a *= alpha;
             Positions.Add(position);
             Colors.Add(color);
+            Corners.Add(corner);
         }
 
-        void AddSample(Vector3 position, Color color, float time)
+        void AddSample(Vector3 position, Color color, float time, bool corner)
         {
             samplePositions.Add(position);
             sampleColors.Add(color);
             sampleTimes.Add(time);
+            sampleCorners.Add(corner);
         }
 
-        // Per component, like keys added to an AnimationCurve with AddKey.
-        static Vector3 Tangent(Vector3[] positions, float[] times, int i)
+        // Per component, like AnimationCurve keys: a Curve point takes the mean of its neighbouring slopes,
+        // a Linear point points each side straight at its neighbour.
+        static Vector3 InTangent(Vector3[] positions, float[] times, LineInterpolation[] modes, int i)
         {
-            int last = positions.Length - 1;
-            if (i == 0)
+            if (modes[i] == LineInterpolation.Linear || i == positions.Length - 1)
             {
-                return (positions[1] - positions[0]) / (times[1] - times[0]);
+                return Slope(positions, times, i - 1);
             }
-            if (i == last)
-            {
-                return (positions[last] - positions[last - 1]) / (times[last] - times[last - 1]);
-            }
-            Vector3 inSlope = (positions[i] - positions[i - 1]) / (times[i] - times[i - 1]);
-            Vector3 outSlope = (positions[i + 1] - positions[i]) / (times[i + 1] - times[i]);
-            return (inSlope + outSlope) * 0.5f;
+            return (Slope(positions, times, i - 1) + Slope(positions, times, i)) * 0.5f;
         }
+
+        static Vector3 OutTangent(Vector3[] positions, float[] times, LineInterpolation[] modes, int i)
+        {
+            if (modes[i] == LineInterpolation.Linear || i == 0)
+            {
+                return Slope(positions, times, i);
+            }
+            return (Slope(positions, times, i - 1) + Slope(positions, times, i)) * 0.5f;
+        }
+
+        static Vector3 Slope(Vector3[] positions, float[] times, int i) => (positions[i + 1] - positions[i]) / (times[i + 1] - times[i]);
 
         static Vector3 Hermite(Vector3 start, Vector3 startTangent, Vector3 end, Vector3 endTangent, float t)
         {
