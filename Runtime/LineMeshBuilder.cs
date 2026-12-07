@@ -12,10 +12,12 @@ namespace NEKOLOGICAL.nLineRenderer
         readonly List<Vector2> uvs = new();
         readonly List<Color> colors = new();
         readonly List<int> triangles = new();
+        List<Vector3> pointNormals;
         float half;
         int angleDivisions;
 
-        public void Build(List<Vector3> positions, List<Color> pointColors, List<bool> corners, float width, int angleDivisions, Mesh mesh)
+        // Each point's normal is the side its face shows; the width spreads across it.
+        public void Build(List<Vector3> positions, List<Color> pointColors, List<Vector3> pointNormals, List<bool> corners, float width, int angleDivisions, Mesh mesh)
         {
             mesh.Clear();
             if (positions.Count < 2)
@@ -28,11 +30,12 @@ namespace NEKOLOGICAL.nLineRenderer
             uvs.Clear();
             colors.Clear();
             triangles.Clear();
+            this.pointNormals = pointNormals;
             half = width * 0.5f;
             this.angleDivisions = angleDivisions;
 
             int last = positions.Count - 1;
-            var (startRight, startLeft) = AddPair(positions[0], positions[1] - positions[0], 0f, pointColors[0]);
+            var (startRight, startLeft) = AddPair(positions[0], positions[1] - positions[0], pointNormals[0], 0f, pointColors[0]);
             var knots = AddKnots(positions, pointColors, 1, 0f);
             AddQuad(startRight, startLeft, knots.startRight, knots.startLeft, -1);
             float distance = 0f;
@@ -46,7 +49,7 @@ namespace NEKOLOGICAL.nLineRenderer
                 distance += Vector3.Distance(positions[i - 1], positions[i]);
                 if (i == last)
                 {
-                    var (right, left) = AddPair(positions[i], positions[i] - positions[i - 1], distance, pointColors[i]);
+                    var (right, left) = AddPair(positions[i], positions[i] - positions[i - 1], pointNormals[i], distance, pointColors[i]);
                     AddQuad(knots.endRight, knots.endLeft, right, left, -1);
                     break;
                 }
@@ -63,10 +66,10 @@ namespace NEKOLOGICAL.nLineRenderer
             mesh.SetTriangles(triangles, 0);
         }
 
-        (int right, int left) AddPair(Vector3 position, Vector3 direction, float distance, Color color)
+        (int right, int left) AddPair(Vector3 position, Vector3 direction, Vector3 normal, float distance, Color color)
         {
-            Vector3 right = Vector3.Cross(direction, Vector3.forward).normalized * half;
-            return (AddVertex(position + right, distance, 0f, color), AddVertex(position - right, distance, 1f, color));
+            Vector3 right = Vector3.Cross(normal, direction).normalized * half;
+            return (AddVertex(position + right, normal, distance, 0f, color), AddVertex(position - right, normal, distance, 1f, color));
         }
 
         // The inner edge has no length at a corner, so the inner corner takes the point's color and u, and the change the
@@ -79,7 +82,6 @@ namespace NEKOLOGICAL.nLineRenderer
             Vector3 segment = positions[end] - start;
             float length = segment.magnitude;
             Vector3 direction = segment / length;
-            Vector3 right = Vector3.Cross(direction, Vector3.forward).normalized * half;
 
             float startOffset = InnerOffset(positions, end - 1);
             float endOffset = InnerOffset(positions, end);
@@ -99,8 +101,10 @@ namespace NEKOLOGICAL.nLineRenderer
                 float rightAt = Mathf.Lerp(at, Mathf.Lerp(rightFrom, rightTo, t), spread);
                 float leftAt = Mathf.Lerp(at, Mathf.Lerp(leftFrom, leftTo, t), spread);
                 Color color = Color.Lerp(pointColors[end - 1], pointColors[end], t);
-                return (AddVertex(start + direction * rightAt + right, distance + at, 0f, color),
-                    AddVertex(start + direction * leftAt - right, distance + at, 1f, color));
+                Vector3 normal = Vector3.Slerp(pointNormals[end - 1], pointNormals[end], t);
+                Vector3 right = Vector3.Cross(normal, direction).normalized * half;
+                return (AddVertex(start + direction * rightAt + right, normal, distance + at, 0f, color),
+                    AddVertex(start + direction * leftAt - right, normal, distance + at, 1f, color));
             }
 
             var (startRight, startLeft) = AddKnot(startOffset * scale);
@@ -117,22 +121,23 @@ namespace NEKOLOGICAL.nLineRenderer
         void AddCorner(List<Vector3> positions, List<Color> pointColors, List<bool> corners, int i, float distance, int inRight, int inLeft, int outRight, int outLeft)
         {
             Vector3 position = positions[i];
+            Vector3 normal = pointNormals[i];
             Vector3 inDirection = (position - positions[i - 1]).normalized;
             Vector3 outDirection = (positions[i + 1] - position).normalized;
             bool turnsLeft = Turn(positions, i) > 0;
             float side = turnsLeft ? 1f : -1f;
-            Vector3 outerIn = Vector3.Cross(inDirection, Vector3.forward).normalized * side;
-            Vector3 outerOut = Vector3.Cross(outDirection, Vector3.forward).normalized * side;
-            float angle = Vector3.SignedAngle(outerIn, outerOut, Vector3.forward);
+            Vector3 outerIn = Vector3.Cross(normal, inDirection).normalized * side;
+            Vector3 outerOut = Vector3.Cross(normal, outDirection).normalized * side;
+            float angle = Vector3.SignedAngle(outerIn, outerOut, -normal);
 
             float innerOffset = InnerOffset(positions, i);
             float halfAngle = Mathf.Abs(angle) * 0.5f * Mathf.Deg2Rad;
             // Taken from the same angle as the offset, so a nearly straight corner cannot pair an offset with a zero sine.
             float innerDistance = innerOffset > 0f ? innerOffset / Mathf.Sin(MiterHalfAngle(positions, i)) : half;
-            int inner = AddVertex(position - (outerIn + outerOut).normalized * innerDistance, distance, turnsLeft ? 1f : 0f, pointColors[i]);
+            int inner = AddVertex(position - (outerIn + outerOut).normalized * innerDistance, normal, distance, turnsLeft ? 1f : 0f, pointColors[i]);
             // The arc fans out from the corner point itself so v grows with the distance from the centerline
             // and the edges keep their thickness around the arc.
-            int center = AddVertex(position, distance, 0.5f, pointColors[i]);
+            int center = AddVertex(position, normal, distance, 0.5f, pointColors[i]);
 
             int outerInKnot = turnsLeft ? inRight : inLeft;
             int outerOutKnot = turnsLeft ? outRight : outLeft;
@@ -156,7 +161,7 @@ namespace NEKOLOGICAL.nLineRenderer
                 float offset = fromMiddle < 0f ? inCatch * fromMiddle / inOuter : fromMiddle > 0f ? outCatch * fromMiddle / outOuter : 0f;
                 Color color = offset < 0f ? Color.Lerp(pointColors[i - 1], pointColors[i], 1f + offset / inLength)
                     : Color.Lerp(pointColors[i], pointColors[i + 1], offset / outLength);
-                AddVertex(position + Quaternion.AngleAxis(angle * t, Vector3.forward) * outerIn * half, distance + offset, turnsLeft ? 0f : 1f, color);
+                AddVertex(position + Quaternion.AngleAxis(angle * t, -normal) * outerIn * half, normal, distance + offset, turnsLeft ? 0f : 1f, color);
                 if (k > 0)
                 {
                     if (turnsLeft)
@@ -215,20 +220,20 @@ namespace NEKOLOGICAL.nLineRenderer
             return Mathf.Min(turn, MaxTurn) * 0.5f * Mathf.Deg2Rad;
         }
 
-        static int Turn(List<Vector3> positions, int i)
+        int Turn(List<Vector3> positions, int i)
         {
             if (i == 0 || i == positions.Count - 1)
             {
                 return 0;
             }
             Vector3 cross = Vector3.Cross(positions[i] - positions[i - 1], positions[i + 1] - positions[i]);
-            return Vector3.Dot(cross, Vector3.forward) >= 0f ? 1 : -1;
+            return Vector3.Dot(cross, pointNormals[i]) <= 0f ? 1 : -1;
         }
 
-        int AddVertex(Vector3 vertex, float u, float v, Color color)
+        int AddVertex(Vector3 vertex, Vector3 normal, float u, float v, Color color)
         {
             vertices.Add(vertex);
-            normals.Add(Vector3.back);
+            normals.Add(normal);
             uvs.Add(new Vector2(u, v));
             colors.Add(color);
             return vertices.Count - 1;

@@ -9,6 +9,7 @@ namespace NEKOLOGICAL.nLineRenderer
 
         public readonly List<Vector3> Positions = new();
         public readonly List<Color> Colors = new();
+        public readonly List<Vector3> Normals = new();
         // Whether each point is a sharp corner the mesh may round.
         public readonly List<bool> Corners = new();
 
@@ -64,6 +65,7 @@ namespace NEKOLOGICAL.nLineRenderer
         {
             Positions.Clear();
             Colors.Clear();
+            Normals.Clear();
             Corners.Clear();
             if (samplePositions.Count == 0 || start > end)
             {
@@ -153,7 +155,17 @@ namespace NEKOLOGICAL.nLineRenderer
             color.a *= alpha;
             Positions.Add(position);
             Colors.Add(color);
+            Normals.Add(Vector3.back);
             Corners.Add(corner);
+        }
+
+        // Turns every point to face the viewer instead of -Z.
+        public void Face(Vector3 viewer)
+        {
+            for (int i = 0; i < Positions.Count; i++)
+            {
+                Normals[i] = (viewer - Positions[i]).normalized;
+            }
         }
 
         void AddSample(Vector3 position, Color color, float time, bool corner)

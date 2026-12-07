@@ -1,0 +1,10 @@
+{
+    "name": "NEKOLOGICAL.nLineRenderer.Editor",
+    "rootNamespace": "NEKOLOGICAL.nLineRenderer.Editor",
+    "references": [
+        "NEKOLOGICAL.nLineRenderer"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ]
+}
