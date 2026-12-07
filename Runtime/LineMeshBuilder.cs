@@ -15,10 +15,10 @@ namespace NEKOLOGICAL.nLineRenderer
         readonly List<int> triangles = new();
         float half;
 
-        public void Build(Vector3[] positions, Color[] pointColors, float width, Mesh mesh)
+        public void Build(List<Vector3> positions, List<Color> pointColors, float width, Mesh mesh)
         {
             mesh.Clear();
-            if (positions.Length < 2)
+            if (positions.Count < 2)
             {
                 return;
             }
@@ -30,7 +30,7 @@ namespace NEKOLOGICAL.nLineRenderer
             triangles.Clear();
             half = width * 0.5f;
 
-            int last = positions.Length - 1;
+            int last = positions.Count - 1;
             var (startRight, startLeft) = AddPair(positions[0], positions[1] - positions[0], 0f, pointColors[0]);
             var knots = AddKnots(positions, pointColors, 1, 0f);
             AddQuad(startRight, startLeft, knots.startRight, knots.startLeft, -1);
@@ -72,7 +72,7 @@ namespace NEKOLOGICAL.nLineRenderer
         // centerline makes around the corner is caught up on the inner edge between it and a knot at twice its offset;
         // between the knots both edges follow the centerline exactly. When the knots of both ends do not fit on the segment
         // they merge into one, and its ends slide along each edge towards where the catch-up spreads evenly over that edge.
-        (int startRight, int startLeft, int endRight, int endLeft) AddKnots(Vector3[] positions, Color[] pointColors, int end, float distance)
+        (int startRight, int startLeft, int endRight, int endLeft) AddKnots(List<Vector3> positions, List<Color> pointColors, int end, float distance)
         {
             Vector3 start = positions[end - 1];
             Vector3 segment = positions[end] - start;
@@ -113,7 +113,7 @@ namespace NEKOLOGICAL.nLineRenderer
 
         // Only the line from the inner corner through the point takes the point's color and u. On each side of it, each edge
         // runs evenly from there to the knot, so the outer edge also spreads the arc over its neighbouring straight part.
-        void AddCorner(Vector3[] positions, Color[] pointColors, int i, float distance, int inRight, int inLeft, int outRight, int outLeft)
+        void AddCorner(List<Vector3> positions, List<Color> pointColors, int i, float distance, int inRight, int inLeft, int outRight, int outLeft)
         {
             Vector3 position = positions[i];
             Vector3 inDirection = (position - positions[i - 1]).normalized;
@@ -183,7 +183,7 @@ namespace NEKOLOGICAL.nLineRenderer
 
         // Where the inner edges meet, measured along the segments, shrunk in proportion with the neighbouring corners
         // when together they would not fit on a segment.
-        float InnerOffset(Vector3[] positions, int i)
+        float InnerOffset(List<Vector3> positions, int i)
         {
             float offset = MiterOffset(positions, i);
             if (offset == 0f)
@@ -195,9 +195,9 @@ namespace NEKOLOGICAL.nLineRenderer
             return offset * Mathf.Min(1f, inFit, outFit);
         }
 
-        float MiterOffset(Vector3[] positions, int i)
+        float MiterOffset(List<Vector3> positions, int i)
         {
-            if (i == 0 || i == positions.Length - 1)
+            if (i == 0 || i == positions.Count - 1)
             {
                 return 0f;
             }
@@ -205,9 +205,9 @@ namespace NEKOLOGICAL.nLineRenderer
             return half * Mathf.Tan(Mathf.Min(turn, MaxTurn) * 0.5f * Mathf.Deg2Rad);
         }
 
-        static int Turn(Vector3[] positions, int i)
+        static int Turn(List<Vector3> positions, int i)
         {
-            if (i == 0 || i == positions.Length - 1)
+            if (i == 0 || i == positions.Count - 1)
             {
                 return 0;
             }

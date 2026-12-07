@@ -3,14 +3,23 @@ using UnityEngine;
 
 namespace NEKOLOGICAL.nLineRenderer
 {
+    public enum LineInterpolation
+    {
+        Linear,
+        Curve,
+    }
+
     [ExecuteAlways]
     [RequireComponent(typeof(MeshFilter), typeof(MeshRenderer))]
     public class NLineRenderer : MonoBehaviour
     {
         [SerializeField] float lineWidth = 1f;
+        [SerializeField] LineInterpolation lineInterpolation;
         [SerializeField] Vector3[] positions = { Vector3.zero, Vector3.forward };
         [SerializeField] Color[] colors = { Color.white, Color.white };
+        [SerializeField] float[] times = { 0f, 1f };
 
+        readonly LinePath path = new();
         readonly LineMeshBuilder builder = new();
         Mesh mesh;
         bool dirty;
@@ -25,13 +34,23 @@ namespace NEKOLOGICAL.nLineRenderer
             }
         }
 
+        public LineInterpolation interpolation
+        {
+            get => lineInterpolation;
+            set
+            {
+                lineInterpolation = value;
+                dirty = true;
+            }
+        }
+
         public int positionCount
         {
             get => positions.Length;
             set
             {
                 Array.Resize(ref positions, value);
-                ResizeColors();
+                ResizePointData();
                 dirty = true;
             }
         }
@@ -78,17 +97,42 @@ namespace NEKOLOGICAL.nLineRenderer
             dirty = true;
         }
 
-        void ResizeColors()
+        public float GetTime(int index) => times[index];
+
+        public void SetTime(int index, float time)
         {
-            int oldLength = colors.Length;
-            if (oldLength == positions.Length)
-            {
-                return;
-            }
+            times[index] = time;
+            dirty = true;
+        }
+
+        public int GetTimes(float[] times)
+        {
+            int count = Math.Min(times.Length, this.times.Length);
+            Array.Copy(this.times, times, count);
+            return count;
+        }
+
+        public void SetTimes(float[] times)
+        {
+            Array.Copy(times, this.times, Math.Min(times.Length, this.times.Length));
+            dirty = true;
+        }
+
+        // New points get white and the time after the last one, so a line set up by positions alone runs 0, 1, 2, ...
+        void ResizePointData()
+        {
+            int oldColors = colors.Length;
             Array.Resize(ref colors, positions.Length);
-            for (int i = oldLength; i < colors.Length; i++)
+            for (int i = oldColors; i < colors.Length; i++)
             {
                 colors[i] = Color.white;
+            }
+
+            int oldTimes = times.Length;
+            Array.Resize(ref times, positions.Length);
+            for (int i = oldTimes; i < times.Length; i++)
+            {
+                times[i] = i == 0 ? 0f : times[i - 1] + 1f;
             }
         }
 
@@ -113,7 +157,7 @@ namespace NEKOLOGICAL.nLineRenderer
 
         void OnValidate()
         {
-            ResizeColors();
+            ResizePointData();
             dirty = true;
         }
 
@@ -122,7 +166,8 @@ namespace NEKOLOGICAL.nLineRenderer
             if (dirty)
             {
                 dirty = false;
-                builder.Build(positions, colors, lineWidth, mesh);
+                path.Build(positions, colors, times, lineInterpolation);
+                builder.Build(path.Positions, path.Colors, lineWidth, mesh);
             }
         }
 
