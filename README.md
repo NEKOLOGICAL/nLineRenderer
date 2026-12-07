@@ -1,2 +1,2 @@
 # nLineRenderer
-不便だった点を解消したシンプルなLineRenderer互換
+不便だった点を解消したシンプルなLineRenderer
