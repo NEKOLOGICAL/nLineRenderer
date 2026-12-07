@@ -128,7 +128,14 @@ namespace NEKOLOGICAL.nLineRenderer
                     float angle = Vector3.SignedAngle(outerIn, outerOut, Vector3.forward);
                     float scale = Mathf.Min(1f / Mathf.Cos(angle * 0.5f * Mathf.Deg2Rad), MiterLimit);
                     Vector3 corner = position - (outerIn + outerOut).normalized * (half * scale);
-                    int inner = AddVertex(corner, distance, turnsLeft ? 1f : 0f);
+                    float innerV = turnsLeft ? 1f : 0f;
+                    // The inner corner sits off the corner point along each segment, so each segment gets its own copy
+                    // with u measured along that segment; otherwise the whole segment's texture shears.
+                    int innerIn = AddVertex(corner, distance + Vector3.Dot(corner - position, inDirection), innerV);
+                    int innerOut = AddVertex(corner, distance + Vector3.Dot(corner - position, outDirection), innerV);
+                    // The arc fans out from the corner point itself so v grows with the distance from the centerline
+                    // and the edges keep their thickness around the arc.
+                    int center = AddVertex(position, distance, 0.5f);
 
                     int steps = Mathf.CeilToInt(Mathf.Abs(angle) / ArcStep);
                     int firstArc = vertices.Count;
@@ -140,11 +147,11 @@ namespace NEKOLOGICAL.nLineRenderer
                         {
                             if (turnsLeft)
                             {
-                                AddTriangle(inner, firstArc + k, firstArc + k - 1);
+                                AddTriangle(center, firstArc + k, firstArc + k - 1);
                             }
                             else
                             {
-                                AddTriangle(inner, firstArc + k - 1, firstArc + k);
+                                AddTriangle(center, firstArc + k - 1, firstArc + k);
                             }
                         }
                     }
@@ -152,13 +159,19 @@ namespace NEKOLOGICAL.nLineRenderer
                     int lastArc = firstArc + steps;
                     if (turnsLeft)
                     {
-                        inLeft = outLeft = inner;
+                        AddTriangle(innerIn, center, firstArc);
+                        AddTriangle(innerOut, lastArc, center);
+                        inLeft = innerIn;
+                        outLeft = innerOut;
                         inRight = firstArc;
                         outRight = lastArc;
                     }
                     else
                     {
-                        inRight = outRight = inner;
+                        AddTriangle(innerIn, firstArc, center);
+                        AddTriangle(innerOut, center, lastArc);
+                        inRight = innerIn;
+                        outRight = innerOut;
                         inLeft = firstArc;
                         outLeft = lastArc;
                     }
