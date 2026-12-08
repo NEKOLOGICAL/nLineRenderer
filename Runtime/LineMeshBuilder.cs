@@ -49,9 +49,8 @@ namespace NEKOLOGICAL.nLineRenderer
             MeasureCorners();
 
             int last = positions.Count - 1;
-            var (startRight, startLeft) = AddPair(positions[0], positions[1] - positions[0], pointNormals[0], 0f, outColors[0]);
+            // The ends of the line have no corner to catch up on, so their knots are the ends themselves.
             var knots = AddKnots(1, 0f);
-            AddQuad(startRight, startLeft, knots.startRight, knots.startLeft, -1);
             float distance = 0f;
             for (int i = 1; i <= last; i++)
             {
@@ -60,13 +59,12 @@ namespace NEKOLOGICAL.nLineRenderer
                     AddQuad(knots.startRight, knots.startLeft, knots.endRight, knots.endLeft, -1);
                 }
 
-                distance += Vector3.Distance(positions[i - 1], positions[i]);
                 if (i == last)
                 {
-                    var (right, left) = AddPair(positions[i], positions[i] - positions[i - 1], pointNormals[i], distance, inColors[i]);
-                    AddQuad(knots.endRight, knots.endLeft, right, left, -1);
                     break;
                 }
+
+                distance += Vector3.Distance(positions[i - 1], positions[i]);
 
                 var next = AddKnots(i + 1, distance);
                 AddCorner(i, distance, knots.endRight, knots.endLeft, next.startRight, next.startLeft);
@@ -80,12 +78,6 @@ namespace NEKOLOGICAL.nLineRenderer
             mesh.SetUVs(0, uvs);
             mesh.SetColors(colors);
             mesh.SetTriangles(triangles, 0);
-        }
-
-        (int right, int left) AddPair(Vector3 position, Vector3 direction, Vector3 normal, float distance, Color color)
-        {
-            Vector3 right = Vector3.Cross(normal, direction).normalized * half;
-            return (AddVertex(position + right, normal, distance, 0f, color), AddVertex(position - right, normal, distance, 1f, color));
         }
 
         // The inner edge has no length at a corner, so the inner corner takes the point's color and u, and the change the
@@ -124,7 +116,7 @@ namespace NEKOLOGICAL.nLineRenderer
             }
 
             var (startRight, startLeft) = AddKnot(startOffset * scale);
-            if (spread > 0f)
+            if (spread > 0f && end < positions.Count - 1)
             {
                 return (startRight, startLeft, startRight, startLeft);
             }
