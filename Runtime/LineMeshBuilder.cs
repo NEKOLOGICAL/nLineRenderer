@@ -238,7 +238,7 @@ namespace NEKOLOGICAL.nLineRenderer
             }
             float inFit = Vector3.Distance(positions[i - 1], positions[i]) / (MiterOffset(i - 1) + offset);
             float outFit = Vector3.Distance(positions[i], positions[i + 1]) / (offset + MiterOffset(i + 1));
-            return offset * Mathf.Min(1f, inFit, outFit);
+            return offset * Mathf.Min(1f, Mathf.Min(inFit, outFit));
         }
 
         float MiterOffset(int i)

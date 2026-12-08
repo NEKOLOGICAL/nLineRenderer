@@ -27,6 +27,8 @@ namespace NEKOLOGICAL.nLineRenderer
         readonly LinePath path = new();
         readonly LineMeshBuilder builder = new();
         Mesh mesh;
+        // Points changed: the curve is sampled again. Otherwise only the fade and the mesh are redone from the samples.
+        bool pointsDirty;
         bool dirty;
         Vector3 facedViewer;
         int validatedCount;
@@ -48,7 +50,7 @@ namespace NEKOLOGICAL.nLineRenderer
             set
             {
                 m_LengthDivisions = Mathf.Max(0f, value);
-                dirty = true;
+                pointsDirty = true;
             }
         }
 
@@ -121,7 +123,7 @@ namespace NEKOLOGICAL.nLineRenderer
                     m_Points[i] = new LinePoint(Vector3.zero, Color.white, 0f);
                 }
                 RaiseTimes();
-                dirty = true;
+                pointsDirty = true;
             }
         }
 
@@ -130,7 +132,7 @@ namespace NEKOLOGICAL.nLineRenderer
         public void SetPoint(int index, LinePoint point)
         {
             m_Points[index] = point;
-            dirty = true;
+            pointsDirty = true;
         }
 
         public int GetPoints(LinePoint[] points)
@@ -143,7 +145,7 @@ namespace NEKOLOGICAL.nLineRenderer
         public void SetPoints(LinePoint[] points)
         {
             Array.Copy(points, m_Points, Math.Min(points.Length, m_Points.Length));
-            dirty = true;
+            pointsDirty = true;
         }
 
         public Vector3 GetPosition(int index) => m_Points[index].position;
@@ -151,7 +153,7 @@ namespace NEKOLOGICAL.nLineRenderer
         public void SetPosition(int index, Vector3 position)
         {
             m_Points[index].position = position;
-            dirty = true;
+            pointsDirty = true;
         }
 
         public int GetPositions(Vector3[] positions)
@@ -171,7 +173,7 @@ namespace NEKOLOGICAL.nLineRenderer
             {
                 m_Points[i].position = positions[i];
             }
-            dirty = true;
+            pointsDirty = true;
         }
 
         public Color GetColor(int index) => m_Points[index].color;
@@ -179,7 +181,7 @@ namespace NEKOLOGICAL.nLineRenderer
         public void SetColor(int index, Color color)
         {
             m_Points[index].color = color;
-            dirty = true;
+            pointsDirty = true;
         }
 
         public int GetColors(Color[] colors)
@@ -199,7 +201,7 @@ namespace NEKOLOGICAL.nLineRenderer
             {
                 m_Points[i].color = colors[i];
             }
-            dirty = true;
+            pointsDirty = true;
         }
 
         public float GetTime(int index) => m_Points[index].time;
@@ -207,7 +209,7 @@ namespace NEKOLOGICAL.nLineRenderer
         public void SetTime(int index, float time)
         {
             m_Points[index].time = time;
-            dirty = true;
+            pointsDirty = true;
         }
 
         public int GetTimes(float[] times)
@@ -227,7 +229,7 @@ namespace NEKOLOGICAL.nLineRenderer
             {
                 m_Points[i].time = times[i];
             }
-            dirty = true;
+            pointsDirty = true;
         }
 
         public LinePositionMode GetPositionMode(int index) => m_Points[index].positionMode;
@@ -235,7 +237,7 @@ namespace NEKOLOGICAL.nLineRenderer
         public void SetPositionMode(int index, LinePositionMode positionMode)
         {
             m_Points[index].positionMode = positionMode;
-            dirty = true;
+            pointsDirty = true;
         }
 
         public int GetPositionModes(LinePositionMode[] positionModes)
@@ -255,7 +257,7 @@ namespace NEKOLOGICAL.nLineRenderer
             {
                 m_Points[i].positionMode = positionModes[i];
             }
-            dirty = true;
+            pointsDirty = true;
         }
 
         public LineColorMode GetColorMode(int index) => m_Points[index].colorMode;
@@ -263,7 +265,7 @@ namespace NEKOLOGICAL.nLineRenderer
         public void SetColorMode(int index, LineColorMode colorMode)
         {
             m_Points[index].colorMode = colorMode;
-            dirty = true;
+            pointsDirty = true;
         }
 
         public int GetColorModes(LineColorMode[] colorModes)
@@ -283,7 +285,7 @@ namespace NEKOLOGICAL.nLineRenderer
             {
                 m_Points[i].colorMode = colorModes[i];
             }
-            dirty = true;
+            pointsDirty = true;
         }
 
         // A point added to the list copies its neighbour's time, which would leave a segment no time to pass, so each
@@ -304,7 +306,7 @@ namespace NEKOLOGICAL.nLineRenderer
         {
             mesh = new Mesh { name = "nLineRenderer", hideFlags = HideFlags.DontSave };
             GetComponent<MeshFilter>().sharedMesh = mesh;
-            dirty = true;
+            pointsDirty = true;
             Camera.onPreCull += OnCameraPreCull;
             RenderPipelineManager.beginCameraRendering += OnBeginCameraRendering;
         }
@@ -330,7 +332,7 @@ namespace NEKOLOGICAL.nLineRenderer
             {
                 RaiseTimes();
             }
-            dirty = true;
+            pointsDirty = true;
         }
 
         void LateUpdate()
@@ -343,7 +345,7 @@ namespace NEKOLOGICAL.nLineRenderer
                     Face(camera);
                 }
             }
-            else if (m_Facing == LineFacing.TransformZ && dirty)
+            else if (m_Facing == LineFacing.TransformZ && (dirty || pointsDirty))
             {
                 BuildPath();
                 BuildMesh();
@@ -364,11 +366,11 @@ namespace NEKOLOGICAL.nLineRenderer
         void Face(Camera camera)
         {
             Vector3 viewer = transform.InverseTransformPoint(camera.transform.position);
-            if (!dirty && viewer == facedViewer)
+            if (!dirty && !pointsDirty && viewer == facedViewer)
             {
                 return;
             }
-            if (dirty)
+            if (dirty || pointsDirty)
             {
                 BuildPath();
             }
@@ -379,8 +381,12 @@ namespace NEKOLOGICAL.nLineRenderer
 
         void BuildPath()
         {
+            if (pointsDirty)
+            {
+                pointsDirty = false;
+                path.Build(m_Points, m_LengthDivisions);
+            }
             dirty = false;
-            path.Build(m_Points, m_LengthDivisions);
             path.Fade(m_FadeMode, m_VisibleStart, m_VisibleEnd, m_FadeIn, m_FadeOut);
         }
 
