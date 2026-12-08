@@ -2,8 +2,13 @@
   "name": "net.nekological.nlinerenderer",
   "version": "0.1.0",
   "displayName": "nLineRenderer",
-  "description": "不便だった点を解消したシンプルなLineRenderer",
+  "description": "A Line Renderer you can use the same way, with per-point colors and curves, corners that keep their width, and a visible range you set by value.",
   "unity": "2022.3",
+  "documentationUrl": "https://github.com/NEKOLOGICAL/nLineRenderer#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/NEKOLOGICAL/nLineRenderer.git"
+  },
   "author": {
     "name": "Morijellyfish"
   },
