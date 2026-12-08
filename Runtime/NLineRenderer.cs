@@ -31,6 +31,7 @@ namespace NEKOLOGICAL.nLineRenderer
         bool pointsDirty;
         bool dirty;
         Vector3 facedViewer;
+        bool warnedLargeMesh;
         int validatedCount;
 
         public float width
@@ -390,7 +391,15 @@ namespace NEKOLOGICAL.nLineRenderer
             path.Fade(m_FadeMode, m_VisibleStart, m_VisibleEnd, m_FadeIn, m_FadeOut);
         }
 
-        void BuildMesh() => builder.Build(path, m_Width, m_AngleDivisions, mesh);
+        void BuildMesh()
+        {
+            builder.Build(path, m_Width, m_AngleDivisions, mesh);
+            if (mesh.indexFormat == IndexFormat.UInt32 && !warnedLargeMesh)
+            {
+                warnedLargeMesh = true;
+                Debug.LogWarning($"nLineRenderer: {mesh.vertexCount} vertices are more than 16-bit indices can hold, so 32-bit indices are used. Lower Length Divisions or split the line if this is not intended.", this);
+            }
+        }
 
         void OnDrawGizmosSelected()
         {

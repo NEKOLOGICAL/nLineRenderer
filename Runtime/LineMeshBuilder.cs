@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace NEKOLOGICAL.nLineRenderer
 {
@@ -72,6 +73,8 @@ namespace NEKOLOGICAL.nLineRenderer
                 knots = next;
             }
 
+            // 16-bit indices would wrap around past this many vertices.
+            mesh.indexFormat = vertices.Count > ushort.MaxValue ? IndexFormat.UInt32 : IndexFormat.UInt16;
             mesh.SetVertices(vertices);
             mesh.SetNormals(normals);
             mesh.SetUVs(0, uvs);
