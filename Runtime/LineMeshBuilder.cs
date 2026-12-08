@@ -12,6 +12,10 @@ namespace NEKOLOGICAL.nLineRenderer
         readonly List<Vector2> uvs = new();
         readonly List<Color> colors = new();
         readonly List<int> triangles = new();
+        readonly List<float> miterHalfAngles = new();
+        readonly List<float> miterOffsets = new();
+        readonly List<float> innerOffsets = new();
+        readonly List<int> turns = new();
         List<Vector3> positions;
         List<Color> inColors;
         List<Color> outColors;
@@ -41,6 +45,7 @@ namespace NEKOLOGICAL.nLineRenderer
             triangles.Clear();
             half = width * 0.5f;
             this.angleDivisions = angleDivisions;
+            MeasureCorners();
 
             int last = positions.Count - 1;
             var (startRight, startLeft) = AddPair(positions[0], positions[1] - positions[0], pointNormals[0], 0f, outColors[0]);
@@ -91,13 +96,13 @@ namespace NEKOLOGICAL.nLineRenderer
             float length = segment.magnitude;
             Vector3 direction = segment / length;
 
-            float startOffset = InnerOffset(end - 1);
-            float endOffset = InnerOffset(end);
+            float startOffset = innerOffsets[end - 1];
+            float endOffset = innerOffsets[end];
             float sum = startOffset + endOffset;
             float scale = sum > 0f ? Mathf.Min(2f, length / sum) : 2f;
             float spread = sum > 0f ? Mathf.Clamp01(2f - length / sum) : 0f;
-            int startTurn = Turn(end - 1);
-            int endTurn = Turn(end);
+            int startTurn = turns[end - 1];
+            int endTurn = turns[end];
             float rightFrom = startTurn < 0 ? startOffset : 0f;
             float rightTo = endTurn < 0 ? length - endOffset : length;
             float leftFrom = startTurn > 0 ? startOffset : 0f;
@@ -133,16 +138,16 @@ namespace NEKOLOGICAL.nLineRenderer
             Vector3 normal = pointNormals[i];
             Vector3 inDirection = (position - positions[i - 1]).normalized;
             Vector3 outDirection = (positions[i + 1] - position).normalized;
-            bool turnsLeft = Turn(i) > 0;
+            bool turnsLeft = turns[i] > 0;
             float side = turnsLeft ? 1f : -1f;
             Vector3 outerIn = Vector3.Cross(normal, inDirection).normalized * side;
             Vector3 outerOut = Vector3.Cross(normal, outDirection).normalized * side;
             float angle = Vector3.SignedAngle(outerIn, outerOut, -normal);
 
-            float innerOffset = InnerOffset(i);
+            float innerOffset = innerOffsets[i];
             float halfAngle = Mathf.Abs(angle) * 0.5f * Mathf.Deg2Rad;
             // Taken from the same angle as the offset, so a nearly straight corner cannot pair an offset with a zero sine.
-            float innerDistance = innerOffset > 0f ? innerOffset / Mathf.Sin(MiterHalfAngle(i)) : half;
+            float innerDistance = innerOffset > 0f ? innerOffset / Mathf.Sin(miterHalfAngles[i]) : half;
             Vector3 innerPosition = position - (outerIn + outerOut).normalized * innerDistance;
             float innerV = turnsLeft ? 1f : 0f;
             bool split = inColors[i] != outColors[i];
@@ -227,27 +232,40 @@ namespace NEKOLOGICAL.nLineRenderer
             AddQuad(innerOut, lastArc, outRight, outLeft, innerOut);
         }
 
+        // Each corner is needed by the segments on both sides of it and by the corner itself, so it is worked out once here.
+        void MeasureCorners()
+        {
+            miterHalfAngles.Clear();
+            miterOffsets.Clear();
+            innerOffsets.Clear();
+            turns.Clear();
+            int last = positions.Count - 1;
+            for (int i = 0; i <= last; i++)
+            {
+                bool end = i == 0 || i == last;
+                float halfAngle = end ? 0f : MiterHalfAngle(i);
+                miterHalfAngles.Add(halfAngle);
+                miterOffsets.Add(end ? 0f : half * Mathf.Tan(halfAngle));
+                turns.Add(end ? 0 : Turn(i));
+            }
+            for (int i = 0; i <= last; i++)
+            {
+                innerOffsets.Add(InnerOffset(i));
+            }
+        }
+
         // Where the inner edges meet, measured along the segments, shrunk in proportion with the neighbouring corners
         // when together they would not fit on a segment.
         float InnerOffset(int i)
         {
-            float offset = MiterOffset(i);
+            float offset = miterOffsets[i];
             if (offset == 0f)
             {
                 return 0f;
             }
-            float inFit = Vector3.Distance(positions[i - 1], positions[i]) / (MiterOffset(i - 1) + offset);
-            float outFit = Vector3.Distance(positions[i], positions[i + 1]) / (offset + MiterOffset(i + 1));
+            float inFit = Vector3.Distance(positions[i - 1], positions[i]) / (miterOffsets[i - 1] + offset);
+            float outFit = Vector3.Distance(positions[i], positions[i + 1]) / (offset + miterOffsets[i + 1]);
             return offset * Mathf.Min(1f, Mathf.Min(inFit, outFit));
-        }
-
-        float MiterOffset(int i)
-        {
-            if (i == 0 || i == positions.Count - 1)
-            {
-                return 0f;
-            }
-            return half * Mathf.Tan(MiterHalfAngle(i));
         }
 
         float MiterHalfAngle(int i)
@@ -258,10 +276,6 @@ namespace NEKOLOGICAL.nLineRenderer
 
         int Turn(int i)
         {
-            if (i == 0 || i == positions.Count - 1)
-            {
-                return 0;
-            }
             Vector3 cross = Vector3.Cross(positions[i] - positions[i - 1], positions[i + 1] - positions[i]);
             return Vector3.Dot(cross, pointNormals[i]) <= 0f ? 1 : -1;
         }
