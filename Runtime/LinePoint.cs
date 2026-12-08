@@ -12,13 +12,16 @@ namespace NEKOLOGICAL.nLineRenderer
         // passes through. Must rise from point to point.
         public float time;
         public LineInterpolation mode;
+        // How the segment that ends at this point is colored.
+        public LineColorMode colorMode;
 
-        public LinePoint(Vector3 position, Color color, float time, LineInterpolation mode)
+        public LinePoint(Vector3 position, Color color, float time, LineInterpolation mode, LineColorMode colorMode = LineColorMode.Blend)
         {
             this.position = position;
             this.color = color;
             this.time = time;
             this.mode = mode;
+            this.colorMode = colorMode;
         }
     }
 }

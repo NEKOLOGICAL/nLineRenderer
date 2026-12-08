@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace NEKOLOGICAL.nLineRenderer.Editor
 {
-    // Two rows per point so a long list reads like a table: the position, then its color, time and mode.
+    // Two rows per point so a long list reads like a table: the position, then how it is colored and how the curve passes it.
     [CustomPropertyDrawer(typeof(LinePoint))]
     class LinePointDrawer : PropertyDrawer
     {
@@ -25,13 +25,15 @@ namespace NEKOLOGICAL.nLineRenderer.Editor
             EditorGUI.PropertyField(first, property.FindPropertyRelative("position"), GUIContent.none);
 
             Rect second = new(first.x, first.y + lineHeight + EditorGUIUtility.standardVerticalSpacing, first.width, lineHeight);
-            float third = (second.width - Gap * 2f) / 3f;
-            EditorGUI.PropertyField(new Rect(second.x, second.y, third, lineHeight), property.FindPropertyRelative("color"), GUIContent.none);
+            float quarter = (second.width - Gap * 3f) / 4f;
+            Rect Cell(int column) => new(second.x + (quarter + Gap) * column, second.y, quarter, lineHeight);
+            EditorGUI.PropertyField(Cell(0), property.FindPropertyRelative("color"), GUIContent.none);
+            EditorGUI.PropertyField(Cell(1), property.FindPropertyRelative("colorMode"), GUIContent.none);
             float labelWidth = EditorGUIUtility.labelWidth;
             EditorGUIUtility.labelWidth = TimeLabelWidth;
-            EditorGUI.PropertyField(new Rect(second.x + third + Gap, second.y, third, lineHeight), property.FindPropertyRelative("time"));
+            EditorGUI.PropertyField(Cell(2), property.FindPropertyRelative("time"));
             EditorGUIUtility.labelWidth = labelWidth;
-            EditorGUI.PropertyField(new Rect(second.x + (third + Gap) * 2f, second.y, third, lineHeight), property.FindPropertyRelative("mode"), GUIContent.none);
+            EditorGUI.PropertyField(Cell(3), property.FindPropertyRelative("mode"), GUIContent.none);
 
             EditorGUI.indentLevel = indent;
             EditorGUI.EndProperty();

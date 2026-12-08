@@ -13,7 +13,8 @@ namespace NEKOLOGICAL.nLineRenderer
         readonly List<Color> colors = new();
         readonly List<int> triangles = new();
         List<Vector3> positions;
-        List<Color> pointColors;
+        List<Color> inColors;
+        List<Color> outColors;
         List<Vector3> pointNormals;
         List<bool> corners;
         float half;
@@ -24,7 +25,8 @@ namespace NEKOLOGICAL.nLineRenderer
         {
             mesh.Clear();
             positions = path.Positions;
-            pointColors = path.Colors;
+            inColors = path.InColors;
+            outColors = path.OutColors;
             pointNormals = path.Normals;
             corners = path.Corners;
             if (positions.Count < 2)
@@ -41,7 +43,7 @@ namespace NEKOLOGICAL.nLineRenderer
             this.angleDivisions = angleDivisions;
 
             int last = positions.Count - 1;
-            var (startRight, startLeft) = AddPair(positions[0], positions[1] - positions[0], pointNormals[0], 0f, pointColors[0]);
+            var (startRight, startLeft) = AddPair(positions[0], positions[1] - positions[0], pointNormals[0], 0f, outColors[0]);
             var knots = AddKnots(1, 0f);
             AddQuad(startRight, startLeft, knots.startRight, knots.startLeft, -1);
             float distance = 0f;
@@ -55,7 +57,7 @@ namespace NEKOLOGICAL.nLineRenderer
                 distance += Vector3.Distance(positions[i - 1], positions[i]);
                 if (i == last)
                 {
-                    var (right, left) = AddPair(positions[i], positions[i] - positions[i - 1], pointNormals[i], distance, pointColors[i]);
+                    var (right, left) = AddPair(positions[i], positions[i] - positions[i - 1], pointNormals[i], distance, inColors[i]);
                     AddQuad(knots.endRight, knots.endLeft, right, left, -1);
                     break;
                 }
@@ -106,7 +108,7 @@ namespace NEKOLOGICAL.nLineRenderer
                 float t = at / length;
                 float rightAt = Mathf.Lerp(at, Mathf.Lerp(rightFrom, rightTo, t), spread);
                 float leftAt = Mathf.Lerp(at, Mathf.Lerp(leftFrom, leftTo, t), spread);
-                Color color = Color.Lerp(pointColors[end - 1], pointColors[end], t);
+                Color color = Color.Lerp(outColors[end - 1], inColors[end], t);
                 Vector3 normal = Vector3.Slerp(pointNormals[end - 1], pointNormals[end], t);
                 Vector3 right = Vector3.Cross(normal, direction).normalized * half;
                 return (AddVertex(start + direction * rightAt + right, normal, distance + at, 0f, color),
@@ -124,6 +126,7 @@ namespace NEKOLOGICAL.nLineRenderer
 
         // Only the line from the inner corner through the point takes the point's color and u. On each side of it, each edge
         // runs evenly from there to the knot, so the outer edge also spreads the arc over its neighbouring straight part.
+        // Where the color steps at the point, that line is where it steps, so each side gets its own copy of its vertices.
         void AddCorner(int i, float distance, int inRight, int inLeft, int outRight, int outLeft)
         {
             Vector3 position = positions[i];
@@ -140,10 +143,15 @@ namespace NEKOLOGICAL.nLineRenderer
             float halfAngle = Mathf.Abs(angle) * 0.5f * Mathf.Deg2Rad;
             // Taken from the same angle as the offset, so a nearly straight corner cannot pair an offset with a zero sine.
             float innerDistance = innerOffset > 0f ? innerOffset / Mathf.Sin(MiterHalfAngle(i)) : half;
-            int inner = AddVertex(position - (outerIn + outerOut).normalized * innerDistance, normal, distance, turnsLeft ? 1f : 0f, pointColors[i]);
+            Vector3 innerPosition = position - (outerIn + outerOut).normalized * innerDistance;
+            float innerV = turnsLeft ? 1f : 0f;
+            bool split = inColors[i] != outColors[i];
+            int innerIn = AddVertex(innerPosition, normal, distance, innerV, inColors[i]);
+            int innerOut = split ? AddVertex(innerPosition, normal, distance, innerV, outColors[i]) : innerIn;
             // The arc fans out from the corner point itself so v grows with the distance from the centerline
             // and the edges keep their thickness around the arc.
-            int center = AddVertex(position, normal, distance, 0.5f, pointColors[i]);
+            int centerIn = AddVertex(position, normal, distance, 0.5f, inColors[i]);
+            int centerOut = split ? AddVertex(position, normal, distance, 0.5f, outColors[i]) : centerIn;
 
             int outerInKnot = turnsLeft ? inRight : inLeft;
             int outerOutKnot = turnsLeft ? outRight : outLeft;
@@ -159,42 +167,64 @@ namespace NEKOLOGICAL.nLineRenderer
             int divisions = corners[i] ? angleDivisions : 0;
             int steps = divisions > 0 ? 2 * Mathf.CeilToInt(Mathf.Abs(angle) / 180f * divisions)
                 : angle != 0f ? 1 : 0;
+            // A cut corner gets a vertex in the middle of its cut, for the color to step at.
+            bool chord = split && steps == 1;
+            if (chord)
+            {
+                steps = 2;
+            }
+            int middle = steps / 2;
             int firstArc = vertices.Count;
+            int ArcIn(int k) => firstArc + (split && k > middle ? k + 1 : k);
+            int ArcOut(int k) => firstArc + (split && k >= middle ? k + 1 : k);
             for (int k = 0; k <= steps; k++)
             {
                 float t = steps == 0 ? 0.5f : (float)k / steps;
                 float fromMiddle = (t * 2f - 1f) * halfArc;
                 float offset = fromMiddle < 0f ? inCatch * fromMiddle / inOuter : fromMiddle > 0f ? outCatch * fromMiddle / outOuter : 0f;
-                Color color = offset < 0f ? Color.Lerp(pointColors[i - 1], pointColors[i], 1f + offset / inLength)
-                    : Color.Lerp(pointColors[i], pointColors[i + 1], offset / outLength);
-                AddVertex(position + Quaternion.AngleAxis(angle * t, -normal) * outerIn * half, normal, distance + offset, turnsLeft ? 0f : 1f, color);
+                Color color = offset < 0f ? Color.Lerp(outColors[i - 1], inColors[i], 1f + offset / inLength)
+                    : Color.Lerp(outColors[i], inColors[i + 1], offset / outLength);
+                Vector3 arc = chord && k == 1
+                    ? (outerIn + Quaternion.AngleAxis(angle, -normal) * outerIn) * (half * 0.5f)
+                    : Quaternion.AngleAxis(angle * t, -normal) * outerIn * half;
+                float v = turnsLeft ? 0f : 1f;
+                if (split && k == middle)
+                {
+                    AddVertex(position + arc, normal, distance + offset, v, inColors[i]);
+                }
+                AddVertex(position + arc, normal, distance + offset, v, color);
                 if (k > 0)
                 {
+                    bool inSide = k <= middle;
+                    int center = inSide ? centerIn : centerOut;
+                    int previous = inSide ? ArcIn(k - 1) : ArcOut(k - 1);
+                    int current = inSide ? ArcIn(k) : ArcOut(k);
                     if (turnsLeft)
                     {
-                        AddTriangle(center, firstArc + k, firstArc + k - 1);
+                        AddTriangle(center, current, previous);
                     }
                     else
                     {
-                        AddTriangle(center, firstArc + k - 1, firstArc + k);
+                        AddTriangle(center, previous, current);
                     }
                 }
             }
 
-            int lastArc = firstArc + steps;
+            int firstArcIn = ArcIn(0);
+            int lastArc = ArcOut(steps);
             if (turnsLeft)
             {
-                AddQuad(inRight, inLeft, firstArc, inner, inner);
-                AddTriangle(inner, center, firstArc);
-                AddTriangle(inner, lastArc, center);
-                AddQuad(lastArc, inner, outRight, outLeft, inner);
+                AddQuad(inRight, inLeft, firstArcIn, innerIn, innerIn);
+                AddTriangle(innerIn, centerIn, firstArcIn);
+                AddTriangle(innerOut, lastArc, centerOut);
+                AddQuad(lastArc, innerOut, outRight, outLeft, innerOut);
                 return;
             }
 
-            AddQuad(inRight, inLeft, inner, firstArc, inner);
-            AddTriangle(inner, firstArc, center);
-            AddTriangle(inner, center, lastArc);
-            AddQuad(inner, lastArc, outRight, outLeft, inner);
+            AddQuad(inRight, inLeft, innerIn, firstArcIn, innerIn);
+            AddTriangle(innerIn, firstArcIn, centerIn);
+            AddTriangle(innerOut, centerOut, lastArc);
+            AddQuad(innerOut, lastArc, outRight, outLeft, innerOut);
         }
 
         // Where the inner edges meet, measured along the segments, shrunk in proportion with the neighbouring corners

@@ -8,13 +8,16 @@ namespace NEKOLOGICAL.nLineRenderer
         const float MinStep = 1e-5f;
 
         public readonly List<Vector3> Positions = new();
-        public readonly List<Color> Colors = new();
+        // The color on each side of a point; they differ only where the color steps.
+        public readonly List<Color> InColors = new();
+        public readonly List<Color> OutColors = new();
         public readonly List<Vector3> Normals = new();
         // Whether each point is a sharp corner the mesh may round.
         public readonly List<bool> Corners = new();
 
         readonly List<Vector3> samplePositions = new();
-        readonly List<Color> sampleColors = new();
+        readonly List<Color> sampleInColors = new();
+        readonly List<Color> sampleOutColors = new();
         readonly List<float> sampleTimes = new();
         readonly List<bool> sampleCorners = new();
         readonly List<float> sampleMeasures = new();
@@ -26,7 +29,8 @@ namespace NEKOLOGICAL.nLineRenderer
         public void Build(LinePoint[] points, float lengthDivisions)
         {
             samplePositions.Clear();
-            sampleColors.Clear();
+            sampleInColors.Clear();
+            sampleOutColors.Clear();
             sampleTimes.Clear();
             sampleCorners.Clear();
             int last = points.Length - 1;
@@ -34,7 +38,8 @@ namespace NEKOLOGICAL.nLineRenderer
             {
                 LinePoint point = points[i];
                 LinePoint next = points[i + 1];
-                AddSample(point.position, point.color, point.time, point.mode == LineInterpolation.Linear);
+                bool fixedColor = next.colorMode == LineColorMode.Fixed;
+                AddSample(point.position, point.color, fixedColor ? next.color : point.color, point.time, point.mode == LineInterpolation.Linear);
                 if (point.mode == LineInterpolation.Linear && next.mode == LineInterpolation.Linear)
                 {
                     continue;
@@ -52,12 +57,13 @@ namespace NEKOLOGICAL.nLineRenderer
                 for (int s = 1; s < steps; s++)
                 {
                     float t = (float)s / steps;
-                    AddSample(Hermite(start, startTangent, end, endTangent, t), Color.Lerp(point.color, next.color, t), point.time + duration * t, false);
+                    Color color = fixedColor ? next.color : Color.Lerp(point.color, next.color, t);
+                    AddSample(Hermite(start, startTangent, end, endTangent, t), color, color, point.time + duration * t, false);
                 }
             }
             if (last >= 0)
             {
-                AddSample(points[last].position, points[last].color, points[last].time, points[last].mode == LineInterpolation.Linear);
+                AddSample(points[last].position, points[last].color, points[last].color, points[last].time, points[last].mode == LineInterpolation.Linear);
             }
         }
 
@@ -66,7 +72,8 @@ namespace NEKOLOGICAL.nLineRenderer
         public void Fade(LineFadeMode mode, float start, float end, float fadeIn, float fadeOut)
         {
             Positions.Clear();
-            Colors.Clear();
+            InColors.Clear();
+            OutColors.Clear();
             Normals.Clear();
             Corners.Clear();
             if (samplePositions.Count == 0 || start > end)
@@ -96,7 +103,7 @@ namespace NEKOLOGICAL.nLineRenderer
                 }
                 if (measure >= start && measure <= end)
                 {
-                    AddVertex(samplePositions[i], sampleColors[i], measure, sampleCorners[i]);
+                    AddVertex(samplePositions[i], sampleInColors[i], sampleOutColors[i], measure, sampleCorners[i]);
                 }
             }
         }
@@ -134,11 +141,12 @@ namespace NEKOLOGICAL.nLineRenderer
             if (previous < at && at < measure)
             {
                 float t = (at - previous) / (measure - previous);
-                AddVertex(Vector3.Lerp(samplePositions[i - 1], samplePositions[i], t), Color.Lerp(sampleColors[i - 1], sampleColors[i], t), at, false);
+                Color color = Color.Lerp(sampleOutColors[i - 1], sampleInColors[i], t);
+                AddVertex(Vector3.Lerp(samplePositions[i - 1], samplePositions[i], t), color, color, at, false);
             }
         }
 
-        void AddVertex(Vector3 position, Color color, float measure, bool corner)
+        void AddVertex(Vector3 position, Color inColor, Color outColor, float measure, bool corner)
         {
             // Points this close would make a segment without a direction.
             if (Positions.Count > 0 && (position - Positions[Positions.Count - 1]).sqrMagnitude < MinStep * MinStep)
@@ -154,9 +162,11 @@ namespace NEKOLOGICAL.nLineRenderer
             {
                 alpha *= Mathf.Clamp01((fadeEnd - measure) / fadeOutLength);
             }
-            color.a *= alpha;
+            inColor.a *= alpha;
+            outColor.a *= alpha;
             Positions.Add(position);
-            Colors.Add(color);
+            InColors.Add(inColor);
+            OutColors.Add(outColor);
             Normals.Add(Vector3.back);
             Corners.Add(corner);
         }
@@ -170,10 +180,11 @@ namespace NEKOLOGICAL.nLineRenderer
             }
         }
 
-        void AddSample(Vector3 position, Color color, float time, bool corner)
+        void AddSample(Vector3 position, Color inColor, Color outColor, float time, bool corner)
         {
             samplePositions.Add(position);
-            sampleColors.Add(color);
+            sampleInColors.Add(inColor);
+            sampleOutColors.Add(outColor);
             sampleTimes.Add(time);
             sampleCorners.Add(corner);
         }

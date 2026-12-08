@@ -6,6 +6,14 @@ namespace NEKOLOGICAL.nLineRenderer
         Curve,
     }
 
+    public enum LineColorMode
+    {
+        // Blends from the previous point's color.
+        Blend,
+        // Takes this point's color all the way, like Gradient's Fixed mode.
+        Fixed,
+    }
+
     public enum LineFadeMode
     {
         Point,

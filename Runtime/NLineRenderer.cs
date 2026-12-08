@@ -229,6 +229,34 @@ namespace NEKOLOGICAL.nLineRenderer
             dirty = true;
         }
 
+        public LineColorMode GetColorMode(int index) => m_Points[index].colorMode;
+
+        public void SetColorMode(int index, LineColorMode colorMode)
+        {
+            m_Points[index].colorMode = colorMode;
+            dirty = true;
+        }
+
+        public int GetColorModes(LineColorMode[] colorModes)
+        {
+            int count = Math.Min(colorModes.Length, m_Points.Length);
+            for (int i = 0; i < count; i++)
+            {
+                colorModes[i] = m_Points[i].colorMode;
+            }
+            return count;
+        }
+
+        public void SetColorModes(LineColorMode[] colorModes)
+        {
+            int count = Math.Min(colorModes.Length, m_Points.Length);
+            for (int i = 0; i < count; i++)
+            {
+                m_Points[i].colorMode = colorModes[i];
+            }
+            dirty = true;
+        }
+
         // A point added to the list copies its neighbour's time, which would leave a segment no time to pass, so each
         // point that does not come after the one before it is moved to one after it.
         void RaiseTimes()
