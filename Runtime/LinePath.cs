@@ -172,7 +172,6 @@ namespace NEKOLOGICAL.nLineRenderer
             Corners.Add(corner);
         }
 
-        // Turns every point to face the viewer instead of -Z.
         public void Face(Vector3 viewer)
         {
             for (int i = 0; i < Positions.Count; i++)
