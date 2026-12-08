@@ -13,8 +13,8 @@ namespace NEKOLOGICAL.nLineRenderer
         [SerializeField, Range(0, 24)] int m_AngleDivisions = 6;
         [SerializeField] LinePoint[] m_Points =
         {
-            new(Vector3.zero, Color.white, 0f, LineInterpolation.Linear),
-            new(Vector3.right, Color.white, 1f, LineInterpolation.Linear),
+            new(Vector3.zero, Color.white, 0f),
+            new(Vector3.right, Color.white, 1f),
         };
         [SerializeField] LineFacing m_Facing;
         [SerializeField] Camera m_Camera;
@@ -101,6 +101,14 @@ namespace NEKOLOGICAL.nLineRenderer
             dirty = true;
         }
 
+        public void GetFade(out float start, out float end, out float fadeIn, out float fadeOut)
+        {
+            start = m_VisibleStart;
+            end = m_VisibleEnd;
+            fadeIn = m_FadeIn;
+            fadeOut = m_FadeOut;
+        }
+
         public int positionCount
         {
             get => m_Points.Length;
@@ -110,11 +118,32 @@ namespace NEKOLOGICAL.nLineRenderer
                 Array.Resize(ref m_Points, value);
                 for (int i = oldCount; i < value; i++)
                 {
-                    m_Points[i] = new LinePoint(Vector3.zero, Color.white, 0f, LineInterpolation.Linear);
+                    m_Points[i] = new LinePoint(Vector3.zero, Color.white, 0f);
                 }
                 RaiseTimes();
                 dirty = true;
             }
+        }
+
+        public LinePoint GetPoint(int index) => m_Points[index];
+
+        public void SetPoint(int index, LinePoint point)
+        {
+            m_Points[index] = point;
+            dirty = true;
+        }
+
+        public int GetPoints(LinePoint[] points)
+        {
+            int count = Math.Min(points.Length, m_Points.Length);
+            Array.Copy(m_Points, points, count);
+            return count;
+        }
+
+        public void SetPoints(LinePoint[] points)
+        {
+            Array.Copy(points, m_Points, Math.Min(points.Length, m_Points.Length));
+            dirty = true;
         }
 
         public Vector3 GetPosition(int index) => m_Points[index].position;
@@ -201,30 +230,30 @@ namespace NEKOLOGICAL.nLineRenderer
             dirty = true;
         }
 
-        public LineInterpolation GetMode(int index) => m_Points[index].mode;
+        public LinePositionMode GetPositionMode(int index) => m_Points[index].positionMode;
 
-        public void SetMode(int index, LineInterpolation mode)
+        public void SetPositionMode(int index, LinePositionMode positionMode)
         {
-            m_Points[index].mode = mode;
+            m_Points[index].positionMode = positionMode;
             dirty = true;
         }
 
-        public int GetModes(LineInterpolation[] modes)
+        public int GetPositionModes(LinePositionMode[] positionModes)
         {
-            int count = Math.Min(modes.Length, m_Points.Length);
+            int count = Math.Min(positionModes.Length, m_Points.Length);
             for (int i = 0; i < count; i++)
             {
-                modes[i] = m_Points[i].mode;
+                positionModes[i] = m_Points[i].positionMode;
             }
             return count;
         }
 
-        public void SetModes(LineInterpolation[] modes)
+        public void SetPositionModes(LinePositionMode[] positionModes)
         {
-            int count = Math.Min(modes.Length, m_Points.Length);
+            int count = Math.Min(positionModes.Length, m_Points.Length);
             for (int i = 0; i < count; i++)
             {
-                m_Points[i].mode = modes[i];
+                m_Points[i].positionMode = positionModes[i];
             }
             dirty = true;
         }
@@ -371,7 +400,7 @@ namespace NEKOLOGICAL.nLineRenderer
             float handleSize = m_Width * 0.1f;
             for (int i = 0; i < m_Points.Length - 1; i++)
             {
-                if (m_Points[i].mode == LineInterpolation.Linear && m_Points[i + 1].mode == LineInterpolation.Linear)
+                if (m_Points[i].positionMode == LinePositionMode.Linear && m_Points[i + 1].positionMode == LinePositionMode.Linear)
                 {
                     continue;
                 }

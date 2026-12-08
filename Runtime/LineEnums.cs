@@ -1,8 +1,10 @@
 namespace NEKOLOGICAL.nLineRenderer
 {
-    public enum LineInterpolation
+    public enum LinePositionMode
     {
+        // Runs straight to each neighbour, turning sharply here.
         Linear,
+        // Passes through smoothly, like a key of AnimationCurve.
         Curve,
     }
 

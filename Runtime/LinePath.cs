@@ -39,8 +39,8 @@ namespace NEKOLOGICAL.nLineRenderer
                 LinePoint point = points[i];
                 LinePoint next = points[i + 1];
                 bool fixedColor = next.colorMode == LineColorMode.Fixed;
-                AddSample(point.position, point.color, fixedColor ? next.color : point.color, point.time, point.mode == LineInterpolation.Linear);
-                if (point.mode == LineInterpolation.Linear && next.mode == LineInterpolation.Linear)
+                AddSample(point.position, point.color, fixedColor ? next.color : point.color, point.time, point.positionMode == LinePositionMode.Linear);
+                if (point.positionMode == LinePositionMode.Linear && next.positionMode == LinePositionMode.Linear)
                 {
                     continue;
                 }
@@ -63,7 +63,7 @@ namespace NEKOLOGICAL.nLineRenderer
             }
             if (last >= 0)
             {
-                AddSample(points[last].position, points[last].color, points[last].color, points[last].time, points[last].mode == LineInterpolation.Linear);
+                AddSample(points[last].position, points[last].color, points[last].color, points[last].time, points[last].positionMode == LinePositionMode.Linear);
             }
         }
 
@@ -193,7 +193,7 @@ namespace NEKOLOGICAL.nLineRenderer
         // a Linear point points each side straight at its neighbour.
         internal static Vector3 InTangent(LinePoint[] points, int i)
         {
-            if (points[i].mode == LineInterpolation.Linear || i == points.Length - 1)
+            if (points[i].positionMode == LinePositionMode.Linear || i == points.Length - 1)
             {
                 return Slope(points, i - 1);
             }
@@ -202,7 +202,7 @@ namespace NEKOLOGICAL.nLineRenderer
 
         internal static Vector3 OutTangent(LinePoint[] points, int i)
         {
-            if (points[i].mode == LineInterpolation.Linear || i == 0)
+            if (points[i].positionMode == LinePositionMode.Linear || i == 0)
             {
                 return Slope(points, i);
             }

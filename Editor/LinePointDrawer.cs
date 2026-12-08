@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace NEKOLOGICAL.nLineRenderer.Editor
 {
-    // Two rows per point so a long list reads like a table: the position, then how it is colored and how the curve passes it.
+    // Two rows per point so a long list reads like a table: the position, then how its color and position are reached, and its time.
     [CustomPropertyDrawer(typeof(LinePoint))]
     class LinePointDrawer : PropertyDrawer
     {
@@ -29,11 +29,11 @@ namespace NEKOLOGICAL.nLineRenderer.Editor
             Rect Cell(int column) => new(second.x + (quarter + Gap) * column, second.y, quarter, lineHeight);
             EditorGUI.PropertyField(Cell(0), property.FindPropertyRelative("color"), GUIContent.none);
             EditorGUI.PropertyField(Cell(1), property.FindPropertyRelative("colorMode"), GUIContent.none);
+            EditorGUI.PropertyField(Cell(2), property.FindPropertyRelative("positionMode"), GUIContent.none);
             float labelWidth = EditorGUIUtility.labelWidth;
             EditorGUIUtility.labelWidth = TimeLabelWidth;
-            EditorGUI.PropertyField(Cell(2), property.FindPropertyRelative("time"));
+            EditorGUI.PropertyField(Cell(3), property.FindPropertyRelative("time"));
             EditorGUIUtility.labelWidth = labelWidth;
-            EditorGUI.PropertyField(Cell(3), property.FindPropertyRelative("mode"), GUIContent.none);
 
             EditorGUI.indentLevel = indent;
             EditorGUI.EndProperty();
