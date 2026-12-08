@@ -172,11 +172,12 @@ namespace NEKOLOGICAL.nLineRenderer
             Corners.Add(corner);
         }
 
-        public void Face(Vector3 viewer)
+        // For an orthographic viewer, viewer is the direction towards it.
+        public void Face(Vector3 viewer, bool orthographic)
         {
             for (int i = 0; i < Positions.Count; i++)
             {
-                Normals[i] = (viewer - Positions[i]).normalized;
+                Normals[i] = orthographic ? viewer : (viewer - Positions[i]).normalized;
             }
         }
 

@@ -31,6 +31,7 @@ namespace NEKOLOGICAL.nLineRenderer
         bool pointsDirty;
         bool dirty;
         Vector3 facedViewer;
+        bool facedOrthographic;
         bool warnedLargeMesh;
         int validatedCount;
 
@@ -366,8 +367,11 @@ namespace NEKOLOGICAL.nLineRenderer
         // Skipped while the camera stays put relative to the line, so a still camera costs nothing.
         void Face(Camera camera)
         {
-            Vector3 viewer = transform.InverseTransformPoint(camera.transform.position);
-            if (!dirty && !pointsDirty && viewer == facedViewer)
+            bool orthographic = camera.orthographic;
+            Vector3 viewer = orthographic
+                ? transform.InverseTransformVector(-camera.transform.forward).normalized
+                : transform.InverseTransformPoint(camera.transform.position);
+            if (!dirty && !pointsDirty && viewer == facedViewer && orthographic == facedOrthographic)
             {
                 return;
             }
@@ -376,7 +380,8 @@ namespace NEKOLOGICAL.nLineRenderer
                 BuildPath();
             }
             facedViewer = viewer;
-            path.Face(viewer);
+            facedOrthographic = orthographic;
+            path.Face(viewer, orthographic);
             BuildMesh();
         }
 
