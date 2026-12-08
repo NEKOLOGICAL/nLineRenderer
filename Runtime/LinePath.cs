@@ -148,11 +148,6 @@ namespace NEKOLOGICAL.nLineRenderer
 
         void AddVertex(Vector3 position, Color inColor, Color outColor, float measure, bool corner)
         {
-            // Points this close would make a segment without a direction.
-            if (Positions.Count > 0 && (position - Positions[Positions.Count - 1]).sqrMagnitude < MinStep * MinStep)
-            {
-                return;
-            }
             float alpha = 1f;
             if (fadeInLength > 0f)
             {
@@ -164,6 +159,12 @@ namespace NEKOLOGICAL.nLineRenderer
             }
             inColor.a *= alpha;
             outColor.a *= alpha;
+            // Points this close would make a segment without a direction; the later one's color carries on.
+            if (Positions.Count > 0 && (position - Positions[Positions.Count - 1]).sqrMagnitude < MinStep * MinStep)
+            {
+                OutColors[OutColors.Count - 1] = outColor;
+                return;
+            }
             Positions.Add(position);
             InColors.Add(inColor);
             OutColors.Add(outColor);
