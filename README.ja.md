@@ -124,4 +124,4 @@ Unity 2022.3 以降。Built-in と URP で確認しています。
 
 ## ライセンス
 
-[MIT](LICENSE)
+[MIT](LICENSE.md)

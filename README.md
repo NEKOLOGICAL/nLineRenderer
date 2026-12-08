@@ -124,4 +124,4 @@ Unity 2022.3 or later. Checked with the Built-in Render Pipeline and URP.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE.md)
