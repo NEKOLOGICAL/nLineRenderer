@@ -26,7 +26,9 @@ namespace NEKOLOGICAL.nLineRenderer
 
         readonly LinePath path = new();
         readonly LineMeshBuilder builder = new();
+        readonly LineCutter cutter = new();
         Mesh mesh;
+        LineMesh lineMesh;
         // Points changed: the curve is sampled again. dirty: the mesh is built again from the samples. fadeDirty: only
         // the visible part of the mesh is cut again.
         bool pointsDirty;
@@ -310,6 +312,7 @@ namespace NEKOLOGICAL.nLineRenderer
         {
             mesh = new Mesh { name = "nLineRenderer", hideFlags = HideFlags.DontSave };
             mesh.MarkDynamic();
+            lineMesh = new LineMesh(mesh);
             GetComponent<MeshFilter>().sharedMesh = mesh;
             pointsDirty = true;
             Camera.onPreCull += OnCameraPreCull;
@@ -390,19 +393,46 @@ namespace NEKOLOGICAL.nLineRenderer
                 facedViewer = viewer;
                 facedOrthographic = orthographic;
                 path.Face(viewer, orthographic);
-                builder.Build(path, m_Width, m_AngleDivisions, mesh);
-                if (builder.VertexCount > ushort.MaxValue && !warnedLargeMesh)
+                builder.Build(path, m_Width, m_AngleDivisions);
+                cutter.Reset();
+                if (builder.Vertices.Count == 0)
+                {
+                    lineMesh.Clear();
+                }
+                else
+                {
+                    lineMesh.SetVertices(builder.Vertices);
+                }
+                if (builder.Vertices.Count > ushort.MaxValue && !warnedLargeMesh)
                 {
                     warnedLargeMesh = true;
-                    Debug.LogWarning($"nLineRenderer: {builder.VertexCount} vertices are more than 16-bit indices can hold, so 32-bit indices are used. Lower Length Divisions or split the line if this is not intended.", this);
+                    Debug.LogWarning($"nLineRenderer: {builder.Vertices.Count} vertices are more than 16-bit indices can hold, so 32-bit indices are used. Lower Length Divisions or split the line if this is not intended.", this);
                 }
                 fadeDirty = true;
             }
             if (fadeDirty)
             {
                 fadeDirty = false;
-                builder.Fade(m_FadeMode, m_VisibleStart, m_VisibleEnd, m_FadeIn, m_FadeOut, mesh);
+                Draw();
             }
+        }
+
+        // A line drawn whole needs no cutting.
+        void Draw()
+        {
+            int count = builder.Vertices.Count;
+            if (count == 0)
+            {
+                return;
+            }
+            if (m_VisibleStart <= 0f && m_VisibleEnd >= 1f && m_FadeIn <= 0f && m_FadeOut <= 0f)
+            {
+                lineMesh.SetIndices(builder.Triangles, count, builder.Bounds);
+                return;
+            }
+            cutter.Cut(path, builder, m_FadeMode, m_VisibleStart, m_VisibleEnd, m_FadeIn, m_FadeOut);
+            lineMesh.SetCutVertices(builder.Vertices, cutter.CutVertices);
+            lineMesh.SetIndices(cutter.DrawnIndices, count + cutter.CutVertices.Count, builder.Bounds);
         }
 
         void OnDrawGizmosSelected()
