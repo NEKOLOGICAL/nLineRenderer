@@ -27,9 +27,11 @@ namespace NEKOLOGICAL.nLineRenderer
         readonly LinePath path = new();
         readonly LineMeshBuilder builder = new();
         Mesh mesh;
-        // Points changed: the curve is sampled again. Otherwise only the fade and the mesh are redone from the samples.
+        // Points changed: the curve is sampled again. dirty: the mesh is built again from the samples. fadeDirty: only
+        // the visible part of the mesh is cut again.
         bool pointsDirty;
         bool dirty;
+        bool fadeDirty;
         Vector3 facedViewer;
         bool facedOrthographic;
         bool warnedLargeMesh;
@@ -91,7 +93,7 @@ namespace NEKOLOGICAL.nLineRenderer
             set
             {
                 m_FadeMode = value;
-                dirty = true;
+                fadeDirty = true;
             }
         }
 
@@ -102,7 +104,7 @@ namespace NEKOLOGICAL.nLineRenderer
             m_VisibleEnd = end;
             m_FadeIn = fadeIn;
             m_FadeOut = fadeOut;
-            dirty = true;
+            fadeDirty = true;
         }
 
         public void GetFade(out float start, out float end, out float fadeIn, out float fadeOut)
@@ -307,6 +309,7 @@ namespace NEKOLOGICAL.nLineRenderer
         void OnEnable()
         {
             mesh = new Mesh { name = "nLineRenderer", hideFlags = HideFlags.DontSave };
+            mesh.MarkDynamic();
             GetComponent<MeshFilter>().sharedMesh = mesh;
             pointsDirty = true;
             Camera.onPreCull += OnCameraPreCull;
@@ -347,10 +350,9 @@ namespace NEKOLOGICAL.nLineRenderer
                     Face(camera);
                 }
             }
-            else if (m_Facing == LineFacing.TransformZ && (dirty || pointsDirty))
+            else if (m_Facing == LineFacing.TransformZ)
             {
-                BuildPath();
-                BuildMesh();
+                Refresh(Vector3.back, true);
             }
         }
 
@@ -364,45 +366,42 @@ namespace NEKOLOGICAL.nLineRenderer
 
         void OnBeginCameraRendering(ScriptableRenderContext context, Camera camera) => OnCameraPreCull(camera);
 
-        // Skipped while the camera stays put relative to the line, so a still camera costs nothing.
         void Face(Camera camera)
         {
             bool orthographic = camera.orthographic;
             Vector3 viewer = orthographic
                 ? transform.InverseTransformVector(-camera.transform.forward).normalized
                 : transform.InverseTransformPoint(camera.transform.position);
-            if (!dirty && !pointsDirty && viewer == facedViewer && orthographic == facedOrthographic)
-            {
-                return;
-            }
-            if (dirty || pointsDirty)
-            {
-                BuildPath();
-            }
-            facedViewer = viewer;
-            facedOrthographic = orthographic;
-            path.Face(viewer, orthographic);
-            BuildMesh();
+            Refresh(viewer, orthographic);
         }
 
-        void BuildPath()
+        // The mesh is built again only when the line or the viewer relative to it changed, so a still camera costs nothing.
+        // For an orthographic viewer, viewer is the direction towards it.
+        void Refresh(Vector3 viewer, bool orthographic)
         {
-            if (pointsDirty)
+            if (dirty || pointsDirty || viewer != facedViewer || orthographic != facedOrthographic)
             {
-                pointsDirty = false;
-                path.Build(m_Points, m_LengthDivisions);
+                if (pointsDirty)
+                {
+                    pointsDirty = false;
+                    path.Build(m_Points, m_LengthDivisions);
+                }
+                dirty = false;
+                facedViewer = viewer;
+                facedOrthographic = orthographic;
+                path.Face(viewer, orthographic);
+                builder.Build(path, m_Width, m_AngleDivisions, mesh);
+                if (builder.VertexCount > ushort.MaxValue && !warnedLargeMesh)
+                {
+                    warnedLargeMesh = true;
+                    Debug.LogWarning($"nLineRenderer: {builder.VertexCount} vertices are more than 16-bit indices can hold, so 32-bit indices are used. Lower Length Divisions or split the line if this is not intended.", this);
+                }
+                fadeDirty = true;
             }
-            dirty = false;
-            path.Fade(m_FadeMode, m_VisibleStart, m_VisibleEnd, m_FadeIn, m_FadeOut);
-        }
-
-        void BuildMesh()
-        {
-            builder.Build(path, m_Width, m_AngleDivisions, mesh);
-            if (mesh.indexFormat == IndexFormat.UInt32 && !warnedLargeMesh)
+            if (fadeDirty)
             {
-                warnedLargeMesh = true;
-                Debug.LogWarning($"nLineRenderer: {mesh.vertexCount} vertices are more than 16-bit indices can hold, so 32-bit indices are used. Lower Length Divisions or split the line if this is not intended.", this);
+                fadeDirty = false;
+                builder.Fade(m_FadeMode, m_VisibleStart, m_VisibleEnd, m_FadeIn, m_FadeOut, mesh);
             }
         }
 

@@ -14,32 +14,23 @@ namespace NEKOLOGICAL.nLineRenderer
         public readonly List<Vector3> Normals = new();
         // Whether each point is a sharp corner the mesh may round.
         public readonly List<bool> Corners = new();
-
-        readonly List<Vector3> samplePositions = new();
-        readonly List<Color> sampleInColors = new();
-        readonly List<Color> sampleOutColors = new();
-        readonly List<float> sampleTimes = new();
-        readonly List<bool> sampleCorners = new();
-        readonly List<float> sampleMeasures = new();
-        float fadeStart;
-        float fadeEnd;
-        float fadeInLength;
-        float fadeOutLength;
+        public readonly List<float> Times = new();
 
         public void Build(LinePoint[] points, float lengthDivisions)
         {
-            samplePositions.Clear();
-            sampleInColors.Clear();
-            sampleOutColors.Clear();
-            sampleTimes.Clear();
-            sampleCorners.Clear();
+            Positions.Clear();
+            InColors.Clear();
+            OutColors.Clear();
+            Normals.Clear();
+            Corners.Clear();
+            Times.Clear();
             int last = points.Length - 1;
             for (int i = 0; i < last; i++)
             {
                 LinePoint point = points[i];
                 LinePoint next = points[i + 1];
                 bool fixedColor = next.colorMode == LineColorMode.Fixed;
-                AddSample(point.position, point.color, fixedColor ? next.color : point.color, point.time, point.positionMode == LinePositionMode.Linear);
+                AddPoint(point.position, point.color, fixedColor ? next.color : point.color, point.time, point.positionMode == LinePositionMode.Linear);
                 if (point.positionMode == LinePositionMode.Linear && next.positionMode == LinePositionMode.Linear)
                 {
                     continue;
@@ -58,107 +49,17 @@ namespace NEKOLOGICAL.nLineRenderer
                 {
                     float t = (float)s / steps;
                     Color color = fixedColor ? next.color : Color.Lerp(point.color, next.color, t);
-                    AddSample(Hermite(start, startTangent, end, endTangent, t), color, color, point.time + duration * t, false);
+                    AddPoint(Hermite(start, startTangent, end, endTangent, t), color, color, point.time + duration * t, false);
                 }
             }
             if (last >= 0)
             {
-                AddSample(points[last].position, points[last].color, points[last].color, points[last].time, points[last].positionMode == LinePositionMode.Linear);
+                AddPoint(points[last].position, points[last].color, points[last].color, points[last].time, points[last].positionMode == LinePositionMode.Linear);
             }
         }
 
-        // Keeps the part of the path between start and end, with vertices placed exactly where it is cut and where the fades
-        // begin and end, and fades the alpha in and out there.
-        public void Fade(LineFadeMode mode, float start, float end, float fadeIn, float fadeOut)
+        void AddPoint(Vector3 position, Color inColor, Color outColor, float time, bool corner)
         {
-            Positions.Clear();
-            InColors.Clear();
-            OutColors.Clear();
-            Normals.Clear();
-            Corners.Clear();
-            if (samplePositions.Count == 0 || start > end)
-            {
-                return;
-            }
-            Measure(mode);
-            fadeStart = start;
-            fadeEnd = end;
-            fadeInLength = fadeIn;
-            fadeOutLength = fadeOut;
-            float fadeInEnd = Mathf.Min(start + fadeIn, end);
-            float fadeOutStart = Mathf.Max(end - fadeOut, start);
-            float firstBreak = Mathf.Min(fadeInEnd, fadeOutStart);
-            float secondBreak = Mathf.Max(fadeInEnd, fadeOutStart);
-
-            for (int i = 0; i < samplePositions.Count; i++)
-            {
-                float measure = sampleMeasures[i];
-                if (i > 0)
-                {
-                    float previous = sampleMeasures[i - 1];
-                    AddBreak(i, previous, measure, start);
-                    AddBreak(i, previous, measure, firstBreak);
-                    AddBreak(i, previous, measure, secondBreak);
-                    AddBreak(i, previous, measure, end);
-                }
-                if (measure >= start && measure <= end)
-                {
-                    AddVertex(samplePositions[i], sampleInColors[i], sampleOutColors[i], measure, sampleCorners[i]);
-                }
-            }
-        }
-
-        void Measure(LineFadeMode mode)
-        {
-            sampleMeasures.Clear();
-            int last = samplePositions.Count - 1;
-            if (mode == LineFadeMode.Point)
-            {
-                float first = sampleTimes[0];
-                float span = sampleTimes[last] - first;
-                for (int i = 0; i <= last; i++)
-                {
-                    sampleMeasures.Add(span > 0f ? (sampleTimes[i] - first) / span : 0f);
-                }
-                return;
-            }
-
-            float length = 0f;
-            sampleMeasures.Add(0f);
-            for (int i = 1; i <= last; i++)
-            {
-                length += Vector3.Distance(samplePositions[i - 1], samplePositions[i]);
-                sampleMeasures.Add(length);
-            }
-            for (int i = 1; i <= last; i++)
-            {
-                sampleMeasures[i] = length > 0f ? sampleMeasures[i] / length : 0f;
-            }
-        }
-
-        void AddBreak(int i, float previous, float measure, float at)
-        {
-            if (previous < at && at < measure)
-            {
-                float t = (at - previous) / (measure - previous);
-                Color color = Color.Lerp(sampleOutColors[i - 1], sampleInColors[i], t);
-                AddVertex(Vector3.Lerp(samplePositions[i - 1], samplePositions[i], t), color, color, at, false);
-            }
-        }
-
-        void AddVertex(Vector3 position, Color inColor, Color outColor, float measure, bool corner)
-        {
-            float alpha = 1f;
-            if (fadeInLength > 0f)
-            {
-                alpha *= Mathf.Clamp01((measure - fadeStart) / fadeInLength);
-            }
-            if (fadeOutLength > 0f)
-            {
-                alpha *= Mathf.Clamp01((fadeEnd - measure) / fadeOutLength);
-            }
-            inColor.a *= alpha;
-            outColor.a *= alpha;
             // Points this close would make a segment without a direction; the later one's color carries on.
             if (Positions.Count > 0 && (position - Positions[Positions.Count - 1]).sqrMagnitude < MinStep * MinStep)
             {
@@ -170,6 +71,7 @@ namespace NEKOLOGICAL.nLineRenderer
             OutColors.Add(outColor);
             Normals.Add(Vector3.back);
             Corners.Add(corner);
+            Times.Add(time);
         }
 
         // For an orthographic viewer, viewer is the direction towards it.
@@ -179,15 +81,6 @@ namespace NEKOLOGICAL.nLineRenderer
             {
                 Normals[i] = orthographic ? viewer : (viewer - Positions[i]).normalized;
             }
-        }
-
-        void AddSample(Vector3 position, Color inColor, Color outColor, float time, bool corner)
-        {
-            samplePositions.Add(position);
-            sampleInColors.Add(inColor);
-            sampleOutColors.Add(outColor);
-            sampleTimes.Add(time);
-            sampleCorners.Add(corner);
         }
 
         // Per component, like AnimationCurve keys: a Curve point takes the mean of its neighbouring slopes,
