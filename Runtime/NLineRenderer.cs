@@ -43,6 +43,9 @@ namespace NEKOLOGICAL.nLineRenderer
         Vector3 facedViewer;
         bool facedOrthographic;
         bool warnedLargeMesh;
+        // A segment with a Curve end is shaped by its time, so the line is not drawn until that time rises.
+        bool timesInvalid;
+        bool warnedTimes;
         int validatedCount;
 
         public float width
@@ -400,6 +403,28 @@ namespace NEKOLOGICAL.nLineRenderer
         void Refresh(Vector3 viewer, bool orthographic, bool now)
         {
             Finish();
+            if (pointsDirty)
+            {
+                timesInvalid = !TimesRise();
+                if (timesInvalid)
+                {
+                    pointsDirty = false;
+                    lineMesh.Clear();
+                    if (!warnedTimes)
+                    {
+                        warnedTimes = true;
+                        Debug.LogWarning("nLineRenderer: a segment with a Curve point at either end must end at a greater Time than it starts, so the line is not drawn.", this);
+                    }
+                }
+                else
+                {
+                    warnedTimes = false;
+                }
+            }
+            if (timesInvalid)
+            {
+                return;
+            }
             bool build = dirty || pointsDirty || viewer != facedViewer || orthographic != facedOrthographic;
             if (!build && !fadeDirty)
             {
@@ -449,6 +474,19 @@ namespace NEKOLOGICAL.nLineRenderer
             // drawing sends every line's job to them at once.
             running = job.Schedule();
             scheduled = true;
+        }
+
+        bool TimesRise()
+        {
+            for (int i = 1; i < m_Points.Length; i++)
+            {
+                bool curved = m_Points[i - 1].positionMode == LinePositionMode.Curve || m_Points[i].positionMode == LinePositionMode.Curve;
+                if (curved && m_Points[i].time <= m_Points[i - 1].time)
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         void Finish()
@@ -517,6 +555,10 @@ namespace NEKOLOGICAL.nLineRenderer
                 Gizmos.DrawLine(m_Points[i - 1].position, m_Points[i].position);
             }
 
+            if (!TimesRise())
+            {
+                return;
+            }
             // The Bezier control points of each curved segment, like the key handles of the curve editor.
             Gizmos.color = Color.yellow;
             float handleSize = m_Width * 0.1f;
