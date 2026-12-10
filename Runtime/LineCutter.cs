@@ -1,30 +1,41 @@
 using System;
-using System.Collections.Generic;
 using Unity.Collections;
+using Unity.Collections.LowLevel.Unsafe;
 using UnityEngine;
 
 namespace NEKOLOGICAL.nLineRenderer
 {
     // Cuts out the part of a built line between two measures, with the alpha faded in and out at its ends.
-    internal class LineCutter
+    internal struct LineCutter : IDisposable
     {
-        // Pieces cut from the line's triangles, numbered after the line's own vertices.
-        public readonly List<LineVertex> CutVertices = new();
-        // The line's triangles drawn as they are, then the pieces.
-        public readonly List<int> DrawnIndices = new();
+        struct Break
+        {
+            public float at;
+            public Vector3 point;
+            public Vector3 forward;
+            // The corner the cut turns about, or -1, and how far through its turn it is.
+            public int corner;
+            public float turn;
+        }
 
-        NativeArray<Vector3> positions;
-        NativeArray<Vector3> pointNormals;
-        NativeArray<float> times;
-        NativeArray<LineVertex> vertices;
-        NativeArray<int> triangles;
-        NativeArray<LineOwner> owners;
-        NativeArray<float> distances;
-        NativeArray<float> innerOffsets;
-        NativeArray<Vector3> inDirections;
-        NativeArray<Vector3> outerIns;
-        NativeArray<float> turnAngles;
-        NativeArray<Vector3> innerCorners;
+        // Pieces cut from the line's triangles, numbered after the line's own vertices.
+        public NativeArray<LineVertex> CutVertices;
+        // The line's triangles drawn as they are, then the pieces.
+        public NativeArray<int> DrawnIndices;
+
+        // The path's and the line's arrays, which a job holds already; two holds of one array would be taken for aliasing.
+        [NativeDisableContainerSafetyRestriction] NativeArray<Vector3> positions;
+        [NativeDisableContainerSafetyRestriction] NativeArray<Vector3> pointNormals;
+        [NativeDisableContainerSafetyRestriction] NativeArray<float> times;
+        [NativeDisableContainerSafetyRestriction] NativeArray<LineVertex> vertices;
+        [NativeDisableContainerSafetyRestriction] NativeArray<int> triangles;
+        [NativeDisableContainerSafetyRestriction] NativeArray<LineOwner> owners;
+        [NativeDisableContainerSafetyRestriction] NativeArray<float> distances;
+        [NativeDisableContainerSafetyRestriction] NativeArray<float> innerOffsets;
+        [NativeDisableContainerSafetyRestriction] NativeArray<Vector3> inDirections;
+        [NativeDisableContainerSafetyRestriction] NativeArray<Vector3> outerIns;
+        [NativeDisableContainerSafetyRestriction] NativeArray<float> turnAngles;
+        [NativeDisableContainerSafetyRestriction] NativeArray<Vector3> innerCorners;
 
         // The line is cut across: square on a straight part, and around a corner turning about its inner corner, from square
         // to the segment before to square to the one after, while the measure runs over the stretch of the centerline
@@ -32,37 +43,85 @@ namespace NEKOLOGICAL.nLineRenderer
         // inner corner, which every cut around its corner passes through) and the one its alpha is taken at; for each
         // triangle the span of that, with the triangles sorted by where they begin. Worked out once the line is first cut,
         // as a line drawn whole needs none of it.
-        readonly List<float> measureFroms = new();
-        readonly List<float> measureTos = new();
-        readonly List<float> measures = new();
-        float[] triangleStarts = Array.Empty<float>();
-        float[] triangleEnds = Array.Empty<float>();
-        int[] order = Array.Empty<int>();
-        float longestTriangle;
-        bool measured;
-        LineFadeMode measuredMode;
-
-        readonly float[] breaks = new float[4];
-        readonly Vector3[] breakPoints = new Vector3[4];
-        readonly Vector3[] breakDirections = new Vector3[4];
-        // The corner a cut turns about, or -1, and how far through its turn it is.
-        readonly int[] breakCorners = new int[4];
-        readonly float[] breakTurns = new float[4];
-        readonly LineVertex[] polygon = new LineVertex[8];
-        readonly LineVertex[] clipped = new LineVertex[8];
-        readonly float[] polygonMeasures = new float[8];
-        readonly float[] clippedMeasures = new float[8];
+        NativeArray<float> measureFroms;
+        NativeArray<float> measureTos;
+        NativeArray<float> measures;
+        NativeArray<float> triangleStarts;
+        NativeArray<float> triangleEnds;
+        NativeArray<int> order;
+        NativeArray<float> longestTriangle;
+        // The counts of cut vertices and drawn indices as a cut leaves them, whether the line is measured, and its mode.
+        NativeArray<int> counts;
+        NativeArray<Break> breaks;
         float fadeStart;
         float fadeEnd;
         float fadeInLength;
         float fadeOutLength;
+        int cutCount;
+        int drawnCount;
+
+        public int CutVertexCount => counts[0];
+        public int DrawnIndexCount => counts[1];
+        // The pieces are counted on past the room for them, to be cut again with as much room as they need.
+        public bool Overflowed => CutVertexCount > CutVertices.Length || DrawnIndexCount > DrawnIndices.Length;
+
+        // A job needs all its arrays, so a line that is not cut gets empty ones.
+        public void Reserve(LinePath path, LineMeshBuilder line, bool cut)
+        {
+            positions = path.Positions;
+            pointNormals = path.Normals;
+            times = path.Times;
+            vertices = line.Vertices;
+            triangles = line.Triangles;
+            owners = line.Owners;
+            distances = line.Distances;
+            innerOffsets = line.InnerOffsets;
+            inDirections = line.InDirections;
+            outerIns = line.OuterIns;
+            turnAngles = line.TurnAngles;
+            innerCorners = line.InnerCorners;
+            int vertexRoom = cut ? vertices.Length : 0;
+            int triangleRoom = cut ? triangles.Length / 3 : 0;
+            NativeArrays.Reserve(ref measureFroms, vertexRoom);
+            NativeArrays.Reserve(ref measureTos, vertexRoom);
+            NativeArrays.Reserve(ref measures, vertexRoom);
+            NativeArrays.Reserve(ref triangleStarts, triangleRoom);
+            NativeArrays.Reserve(ref triangleEnds, triangleRoom);
+            NativeArrays.Reserve(ref order, triangleRoom);
+            NativeArrays.Reserve(ref longestTriangle, 1);
+            NativeArrays.Reserve(ref counts, 4);
+            NativeArrays.Reserve(ref breaks, 4);
+            // Only the triangles at the cuts are cut, so the pieces are few next to the line.
+            NativeArrays.Reserve(ref CutVertices, cut ? 256 : 0);
+            NativeArrays.Reserve(ref DrawnIndices, cut ? triangles.Length + 256 : 0);
+        }
+
+        public void Grow()
+        {
+            NativeArrays.Reserve(ref CutVertices, CutVertexCount * 2);
+            NativeArrays.Reserve(ref DrawnIndices, DrawnIndexCount * 2);
+        }
 
         // Once the line is built again, what was worked out for it is out of date.
-        public void Reset() => measured = false;
+        public void Reset() => counts[2] = 0;
 
         // Triangles wholly inside the part between start and end are drawn as they are; those the cut at the start, the
         // end or an end of a fade crosses, or that a fade falls on, are cut there.
         public void Cut(LinePath path, LineMeshBuilder line, LineFadeMode mode, float start, float end, float fadeIn, float fadeOut)
+        {
+            Use(path, line);
+            cutCount = 0;
+            drawnCount = 0;
+            if (start < end && vertices.Length > 0)
+            {
+                Measure(mode);
+                CutRange(start, end, fadeIn, fadeOut);
+            }
+            counts[0] = cutCount;
+            counts[1] = drawnCount;
+        }
+
+        void Use(LinePath path, LineMeshBuilder line)
         {
             int points = path.Count;
             positions = path.Positions.GetSubArray(0, points);
@@ -77,27 +136,34 @@ namespace NEKOLOGICAL.nLineRenderer
             outerIns = line.OuterIns.GetSubArray(0, points);
             turnAngles = line.TurnAngles.GetSubArray(0, points);
             innerCorners = line.InnerCorners.GetSubArray(0, points);
-            DrawnIndices.Clear();
-            CutVertices.Clear();
-            if (start < end)
-            {
-                Measure(mode);
-                CutRange(start, end, fadeIn, fadeOut);
-            }
         }
+
+        public void Dispose()
+        {
+            NativeArrays.Free(ref CutVertices);
+            NativeArrays.Free(ref DrawnIndices);
+            NativeArrays.Free(ref measureFroms);
+            NativeArrays.Free(ref measureTos);
+            NativeArrays.Free(ref measures);
+            NativeArrays.Free(ref triangleStarts);
+            NativeArrays.Free(ref triangleEnds);
+            NativeArrays.Free(ref order);
+            NativeArrays.Free(ref longestTriangle);
+            NativeArrays.Free(ref counts);
+            NativeArrays.Free(ref breaks);
+        }
+
+        LineFadeMode MeasuredMode => (LineFadeMode)counts[3];
 
         void Measure(LineFadeMode mode)
         {
-            if (measured && measuredMode == mode)
+            if (counts[2] == 1 && MeasuredMode == mode)
             {
                 return;
             }
-            measured = true;
-            measuredMode = mode;
+            counts[2] = 1;
+            counts[3] = (int)mode;
 
-            measureFroms.Clear();
-            measureTos.Clear();
-            measures.Clear();
             for (int v = 0; v < vertices.Length; v++)
             {
                 var (part, index) = owners[v];
@@ -111,19 +177,13 @@ namespace NEKOLOGICAL.nLineRenderer
                 {
                     from = to = part == LinePart.Corner ? PassAround(vertices[v].position, index) : PassAlong(vertices[v].position, index);
                 }
-                measureFroms.Add(MeasureAt(from));
-                measureTos.Add(MeasureAt(to));
-                measures.Add(MeasureAt((from + to) * 0.5f));
+                measureFroms[v] = MeasureAt(from);
+                measureTos[v] = MeasureAt(to);
+                measures[v] = MeasureAt((from + to) * 0.5f);
             }
 
             int count = triangles.Length / 3;
-            if (order.Length < count)
-            {
-                triangleStarts = new float[count];
-                triangleEnds = new float[count];
-                order = new int[count];
-            }
-            longestTriangle = 0f;
+            float longest = 0f;
             for (int t = 0; t < count; t++)
             {
                 int a = triangles[t * 3];
@@ -132,9 +192,29 @@ namespace NEKOLOGICAL.nLineRenderer
                 triangleStarts[t] = Mathf.Min(measureFroms[a], Mathf.Min(measureFroms[b], measureFroms[c]));
                 triangleEnds[t] = Mathf.Max(measureTos[a], Mathf.Max(measureTos[b], measureTos[c]));
                 order[t] = t;
-                longestTriangle = Mathf.Max(longestTriangle, triangleEnds[t] - triangleStarts[t]);
+                longest = Mathf.Max(longest, triangleEnds[t] - triangleStarts[t]);
             }
-            Array.Sort(triangleStarts, order, 0, count);
+            longestTriangle[0] = longest;
+            SortTriangles(count);
+        }
+
+        // The triangles are made along the line, so they come nearly in order and an insertion sort has little to move.
+        void SortTriangles(int count)
+        {
+            for (int i = 1; i < count; i++)
+            {
+                float start = triangleStarts[i];
+                int t = order[i];
+                int j = i - 1;
+                while (j >= 0 && triangleStarts[j] > start)
+                {
+                    triangleStarts[j + 1] = triangleStarts[j];
+                    order[j + 1] = order[j];
+                    j--;
+                }
+                triangleStarts[j + 1] = start;
+                order[j + 1] = t;
+            }
         }
 
         // Where along the centerline the cut passes a point of segment j, which may be in a corner at either end.
@@ -173,29 +253,30 @@ namespace NEKOLOGICAL.nLineRenderer
             return Vector3.SignedAngle(middle, position - innerCorners[i], axis) / turnAngles[i] + 0.5f;
         }
 
-        // The cut at a distance along the centerline, as a point on it and the direction it faces forward; around a corner,
-        // also the corner and how far through its turn the cut is.
-        void CutAt(float distance, out Vector3 point, out Vector3 forward, out int corner, out float turn)
+        // The cut at a distance along the centerline.
+        Break CutAt(float distance)
         {
             int j = Segment(distances, distance);
-            corner = distance < distances[j] + innerOffsets[j] ? j : distance > distances[j + 1] - innerOffsets[j + 1] ? j + 1 : -1;
+            int corner = distance < distances[j] + innerOffsets[j] ? j : distance > distances[j + 1] - innerOffsets[j + 1] ? j + 1 : -1;
             if (corner >= 0 && innerOffsets[corner] > 0f)
             {
-                turn = (distance - distances[corner] + innerOffsets[corner]) / (2f * innerOffsets[corner]);
-                point = innerCorners[corner];
-                forward = LineMeshBuilder.Rotate(inDirections[corner], -pointNormals[corner], turnAngles[corner] * turn);
-                return;
+                float turn = (distance - distances[corner] + innerOffsets[corner]) / (2f * innerOffsets[corner]);
+                return new Break
+                {
+                    point = innerCorners[corner],
+                    forward = LineMeshBuilder.Rotate(inDirections[corner], -pointNormals[corner], turnAngles[corner] * turn),
+                    corner = corner,
+                    turn = turn,
+                };
             }
-            corner = -1;
-            turn = 0f;
-            forward = (positions[j + 1] - positions[j]).normalized;
-            point = positions[j] + forward * (distance - distances[j]);
+            Vector3 forward = (positions[j + 1] - positions[j]).normalized;
+            return new Break { point = positions[j] + forward * (distance - distances[j]), forward = forward, corner = -1 };
         }
 
         float MeasureAt(float distance)
         {
             int last = distances.Length - 1;
-            if (measuredMode == LineFadeMode.Length)
+            if (MeasuredMode == LineFadeMode.Length)
             {
                 return distances[last] > 0f ? distance / distances[last] : 0f;
             }
@@ -206,7 +287,7 @@ namespace NEKOLOGICAL.nLineRenderer
         float DistanceAt(float measure)
         {
             int last = distances.Length - 1;
-            if (measuredMode == LineFadeMode.Length)
+            if (MeasuredMode == LineFadeMode.Length)
             {
                 return measure * distances[last];
             }
@@ -249,14 +330,10 @@ namespace NEKOLOGICAL.nLineRenderer
             fadeOutLength = fadeOut;
             float fadeInEnd = Mathf.Min(start + fadeIn, end);
             float fadeOutStart = Mathf.Max(end - fadeOut, start);
-            breaks[0] = start;
-            breaks[1] = Mathf.Min(fadeInEnd, fadeOutStart);
-            breaks[2] = Mathf.Max(fadeInEnd, fadeOutStart);
-            breaks[3] = end;
-            for (int k = 0; k < 4; k++)
-            {
-                CutAt(DistanceAt(breaks[k]), out breakPoints[k], out breakDirections[k], out breakCorners[k], out breakTurns[k]);
-            }
+            SetBreak(0, start);
+            SetBreak(1, Mathf.Min(fadeInEnd, fadeOutStart));
+            SetBreak(2, Mathf.Max(fadeInEnd, fadeOutStart));
+            SetBreak(3, end);
             // Between these the alpha is untouched, so triangles there are drawn as they are.
             float solidStart = fadeIn > 0f ? fadeInEnd : start;
             float solidEnd = fadeOut > 0f ? fadeOutStart : end;
@@ -264,14 +341,15 @@ namespace NEKOLOGICAL.nLineRenderer
             // No triangle that begins before first reaches start, and none that begins after stop reaches end. A triangle
             // beginning between solidFirst and solidLast ends before solidEnd, so the whole run of them is drawn as it is.
             int count = triangles.Length / 3;
-            int first = FirstStartAtOrAfter(start - longestTriangle, count);
+            float longest = longestTriangle[0];
+            int first = FirstStartAtOrAfter(start - longest, count);
             int stop = FirstStartAtOrAfter(end, count, true);
             int solidFirst = first;
             int solidLast = first;
             if (solidStart < solidEnd)
             {
                 solidFirst = FirstStartAtOrAfter(solidStart, count);
-                solidLast = Mathf.Max(solidFirst, FirstStartAtOrAfter(solidEnd - longestTriangle, count, true));
+                solidLast = Mathf.Max(solidFirst, FirstStartAtOrAfter(solidEnd - longest, count, true));
             }
             for (int i = first; i < solidFirst; i++)
             {
@@ -285,6 +363,13 @@ namespace NEKOLOGICAL.nLineRenderer
             {
                 CutTriangle(i, solidStart, solidEnd);
             }
+        }
+
+        void SetBreak(int k, float at)
+        {
+            Break cut = CutAt(DistanceAt(at));
+            cut.at = at;
+            breaks[k] = cut;
         }
 
         int FirstStartAtOrAfter(float measure, int count, bool after = false)
@@ -308,9 +393,18 @@ namespace NEKOLOGICAL.nLineRenderer
 
         void DrawTriangle(int t)
         {
-            DrawnIndices.Add(triangles[t * 3]);
-            DrawnIndices.Add(triangles[t * 3 + 1]);
-            DrawnIndices.Add(triangles[t * 3 + 2]);
+            Draw(triangles[t * 3]);
+            Draw(triangles[t * 3 + 1]);
+            Draw(triangles[t * 3 + 2]);
+        }
+
+        void Draw(int index)
+        {
+            if (drawnCount < DrawnIndices.Length)
+            {
+                DrawnIndices[drawnCount] = index;
+            }
+            drawnCount++;
         }
 
         void CutTriangle(int i, float solidStart, float solidEnd)
@@ -329,7 +423,7 @@ namespace NEKOLOGICAL.nLineRenderer
             }
             for (int k = 0; k < 3; k++)
             {
-                if (breaks[k] < breaks[k + 1] && high > breaks[k] && low < breaks[k + 1])
+                if (breaks[k].at < breaks[k + 1].at && high > breaks[k].at && low < breaks[k + 1].at)
                 {
                     AddPiece(t, low, high, k);
                 }
@@ -339,6 +433,10 @@ namespace NEKOLOGICAL.nLineRenderer
         // The piece of a triangle between two cuts, faded and drawn as a fan. low and high are the triangle's own span.
         void AddPiece(int t, float low, float high, int k)
         {
+            Span<LineVertex> polygon = stackalloc LineVertex[8];
+            Span<LineVertex> clipped = stackalloc LineVertex[8];
+            Span<float> polygonMeasures = stackalloc float[8];
+            Span<float> clippedMeasures = stackalloc float[8];
             int innerCorner = -1;
             for (int corner = 0; corner < 3; corner++)
             {
@@ -351,42 +449,42 @@ namespace NEKOLOGICAL.nLineRenderer
                 }
             }
             int count = 3;
-            LineVertex[] piece = polygon;
-            float[] pieceMeasures = polygonMeasures;
-            if (low < breaks[k])
+            // Each clip goes from one buffer into the other.
+            bool inPolygon = true;
+            if (low < breaks[k].at)
             {
-                int side = WholeSide(piece, count, k);
+                int side = WholeSide(polygon, count, k);
                 if (side < 0)
                 {
                     return;
                 }
                 if (side == 0)
                 {
-                    count = Clip(piece, pieceMeasures, count, clipped, clippedMeasures, breakPoints[k], breakDirections[k], breaks[k]);
-                    piece = clipped;
-                    pieceMeasures = clippedMeasures;
+                    count = Clip(polygon, polygonMeasures, count, clipped, clippedMeasures, breaks[k], 1f);
+                    inPolygon = false;
                 }
             }
-            if (high > breaks[k + 1])
+            if (high > breaks[k + 1].at)
             {
-                int side = WholeSide(piece, count, k + 1);
+                int side = WholeSide(inPolygon ? polygon : clipped, count, k + 1);
                 if (side > 0)
                 {
                     return;
                 }
                 if (side == 0)
                 {
-                    LineVertex[] target = piece == polygon ? clipped : polygon;
-                    float[] targetMeasures = piece == polygon ? clippedMeasures : polygonMeasures;
-                    count = Clip(piece, pieceMeasures, count, target, targetMeasures, breakPoints[k + 1], -breakDirections[k + 1], breaks[k + 1]);
-                    piece = target;
-                    pieceMeasures = targetMeasures;
+                    count = inPolygon
+                        ? Clip(polygon, polygonMeasures, count, clipped, clippedMeasures, breaks[k + 1], -1f)
+                        : Clip(clipped, clippedMeasures, count, polygon, polygonMeasures, breaks[k + 1], -1f);
+                    inPolygon = !inPolygon;
                 }
             }
             if (count < 3)
             {
                 return;
             }
+            Span<LineVertex> piece = inPolygon ? polygon : clipped;
+            Span<float> pieceMeasures = inPolygon ? polygonMeasures : clippedMeasures;
 
             // An inner corner lies on every cut around its corner, so no one alpha fits it; it takes the one of the rest of
             // its piece.
@@ -404,19 +502,23 @@ namespace NEKOLOGICAL.nLineRenderer
                 }
                 innerMeasure = Mathf.Clamp(others > 0 ? innerMeasure / others : measures[innerCorner], measureFroms[innerCorner], measureTos[innerCorner]);
             }
-            int first = vertices.Length + CutVertices.Count;
+            int first = vertices.Length + cutCount;
             for (int corner = 0; corner < count; corner++)
             {
                 LineVertex vertex = piece[corner];
                 bool atInnerCorner = innerCorner >= 0 && vertex.position == vertices[innerCorner].position;
                 vertex.color.a *= Alpha(atInnerCorner ? innerMeasure : pieceMeasures[corner]);
-                CutVertices.Add(vertex);
+                if (cutCount < CutVertices.Length)
+                {
+                    CutVertices[cutCount] = vertex;
+                }
+                cutCount++;
             }
             for (int corner = 1; corner < count - 1; corner++)
             {
-                DrawnIndices.Add(first);
-                DrawnIndices.Add(first + corner);
-                DrawnIndices.Add(first + corner + 1);
+                Draw(first);
+                Draw(first + corner);
+                Draw(first + corner + 1);
             }
         }
 
@@ -424,9 +526,10 @@ namespace NEKOLOGICAL.nLineRenderer
         // quarter turn the half of that line on the inner side reaches back into the line, so a piece that has the inner
         // corner as a vertex is only clipped when the ray itself runs into it. Otherwise it is wholly behind the cut (-1) or
         // ahead of it (1), as its other vertices are turned less or more than the cut about the inner corner; 0 is to clip.
-        int WholeSide(LineVertex[] piece, int count, int k)
+        int WholeSide(ReadOnlySpan<LineVertex> piece, int count, int k)
         {
-            int i = breakCorners[k];
+            Break cut = breaks[k];
+            int i = cut.corner;
             if (i < 0)
             {
                 return 0;
@@ -444,8 +547,8 @@ namespace NEKOLOGICAL.nLineRenderer
                     continue;
                 }
                 float turn = TurnAbout(position, i);
-                behind |= turn < breakTurns[k];
-                ahead |= turn > breakTurns[k];
+                behind |= turn < cut.turn;
+                ahead |= turn > cut.turn;
             }
             if (!hasInnerCorner || behind == ahead)
             {
@@ -454,25 +557,26 @@ namespace NEKOLOGICAL.nLineRenderer
             return ahead ? 1 : -1;
         }
 
-        // Keeps the part of the polygon on the side of the cut its forward faces. A vertex on the cut takes the cut's measure,
-        // as an inner corner the cut turns about does.
-        static int Clip(LineVertex[] source, float[] sourceMeasures, int count, LineVertex[] target, float[] targetMeasures, Vector3 point, Vector3 forward, float at)
+        // Keeps the part of the polygon on the side of the cut its forward, times side, faces. A vertex on the cut takes the
+        // cut's measure, as an inner corner the cut turns about does.
+        static int Clip(ReadOnlySpan<LineVertex> source, ReadOnlySpan<float> sourceMeasures, int count, Span<LineVertex> target, Span<float> targetMeasures, Break cut, float side)
         {
+            Vector3 forward = cut.forward * side;
             int kept = 0;
             for (int k = 0; k < count; k++)
             {
                 int next = k + 1 == count ? 0 : k + 1;
-                float here = Vector3.Dot(source[k].position - point, forward);
-                float there = Vector3.Dot(source[next].position - point, forward);
+                float here = Vector3.Dot(source[k].position - cut.point, forward);
+                float there = Vector3.Dot(source[next].position - cut.point, forward);
                 if (here >= 0f)
                 {
                     target[kept] = source[k];
-                    targetMeasures[kept++] = here == 0f ? at : sourceMeasures[k];
+                    targetMeasures[kept++] = here == 0f ? cut.at : sourceMeasures[k];
                 }
                 if (here >= 0f != there >= 0f)
                 {
                     target[kept] = Lerp(source[k], source[next], here / (here - there));
-                    targetMeasures[kept++] = at;
+                    targetMeasures[kept++] = cut.at;
                 }
             }
             return kept;

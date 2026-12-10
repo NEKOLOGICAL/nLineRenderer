@@ -4,23 +4,40 @@ using UnityEngine;
 
 namespace NEKOLOGICAL.nLineRenderer
 {
-    // Samples the curve when its points changed, faces it and builds the whole line's mesh.
-    internal struct LineBuildJob : IJob
+    // Builds the whole line's mesh when it changed, sampling the curve again when its points did, and cuts out the part
+    // of it to draw unless it is drawn whole.
+    internal struct LineJob : IJob
     {
         public LinePath Path;
         public LineMeshBuilder Builder;
+        public LineCutter Cutter;
+        public bool Build;
         public bool Sample;
         public Vector3 Viewer;
         public bool Orthographic;
+        public bool Cut;
+        public LineFadeMode Mode;
+        public float Start;
+        public float End;
+        public float FadeIn;
+        public float FadeOut;
 
         public void Execute()
         {
-            if (Sample)
+            if (Build)
             {
-                Path.Build();
+                if (Sample)
+                {
+                    Path.Build();
+                }
+                Path.Face(Viewer, Orthographic);
+                Builder.Build(Path);
+                Cutter.Reset();
             }
-            Path.Face(Viewer, Orthographic);
-            Builder.Build(Path);
+            if (Cut)
+            {
+                Cutter.Cut(Path, Builder, Mode, Start, End, FadeIn, FadeOut);
+            }
         }
     }
 

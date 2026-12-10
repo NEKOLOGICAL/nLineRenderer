@@ -51,71 +51,41 @@ namespace NEKOLOGICAL.nLineRenderer
         }
 
         // The cut vertices go after the line's own, which are written again only when the buffer had to grow.
-        public void SetCutVertices(NativeArray<LineVertex> line, List<LineVertex> cut)
+        public void SetCutVertices(NativeArray<LineVertex> line, NativeArray<LineVertex> cut)
         {
-            if (cut.Count == 0)
+            if (cut.Length == 0)
             {
                 return;
             }
-            if (Allocate(line.Length + cut.Count))
+            if (Allocate(line.Length + cut.Length))
             {
                 mesh.SetVertexBufferData(line, 0, 0, line.Length, 0, UpdateFlags);
             }
-            mesh.SetVertexBufferData(cut, 0, line.Length, cut.Count, 0, UpdateFlags);
+            mesh.SetVertexBufferData(cut, 0, line.Length, cut.Length, 0, UpdateFlags);
         }
 
         public void SetIndices(NativeArray<int> indices, int vertexCount, Bounds bounds)
         {
             int count = indices.Length;
-            AllocateIndices(count);
-            if (indexFormat == IndexFormat.UInt16)
-            {
-                shortIndices.Clear();
-                foreach (int index in indices)
-                {
-                    shortIndices.Add((ushort)index);
-                }
-                mesh.SetIndexBufferData(shortIndices, 0, 0, count, UpdateFlags);
-            }
-            else
-            {
-                mesh.SetIndexBufferData(indices, 0, 0, count, UpdateFlags);
-            }
-            SetSubMesh(count, vertexCount, bounds);
-        }
-
-        public void SetIndices(List<int> indices, int vertexCount, Bounds bounds)
-        {
-            int count = indices.Count;
-            AllocateIndices(count);
-            if (indexFormat == IndexFormat.UInt16)
-            {
-                shortIndices.Clear();
-                foreach (int index in indices)
-                {
-                    shortIndices.Add((ushort)index);
-                }
-                mesh.SetIndexBufferData(shortIndices, 0, 0, count, UpdateFlags);
-            }
-            else
-            {
-                mesh.SetIndexBufferData(indices, 0, 0, count, UpdateFlags);
-            }
-            SetSubMesh(count, vertexCount, bounds);
-        }
-
-        void AllocateIndices(int count)
-        {
             if (count > indicesAllocated)
             {
                 indicesAllocated = Mathf.Max(count, indicesAllocated * 2);
                 mesh.SetIndexBufferParams(indicesAllocated, indexFormat);
                 mesh.subMeshCount = 1;
             }
-        }
-
-        void SetSubMesh(int count, int vertexCount, Bounds bounds)
-        {
+            if (indexFormat == IndexFormat.UInt16)
+            {
+                shortIndices.Clear();
+                foreach (int index in indices)
+                {
+                    shortIndices.Add((ushort)index);
+                }
+                mesh.SetIndexBufferData(shortIndices, 0, 0, count, UpdateFlags);
+            }
+            else
+            {
+                mesh.SetIndexBufferData(indices, 0, 0, count, UpdateFlags);
+            }
             mesh.SetSubMesh(0, new SubMeshDescriptor(0, count) { bounds = bounds, vertexCount = vertexCount }, UpdateFlags);
             mesh.bounds = bounds;
         }

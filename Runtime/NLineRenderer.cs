@@ -28,8 +28,10 @@ namespace NEKOLOGICAL.nLineRenderer
 
         LinePath path;
         LineMeshBuilder builder;
-        readonly LineCutter cutter = new();
-        JobHandle building;
+        LineCutter cutter;
+        // The last job, kept for what it was set to do once it is done.
+        LineJob job;
+        JobHandle running;
         bool scheduled;
         Mesh mesh;
         LineMesh lineMesh;
@@ -327,10 +329,11 @@ namespace NEKOLOGICAL.nLineRenderer
         {
             Camera.onPreCull -= OnCameraPreCull;
             RenderPipelineManager.beginCameraRendering -= OnBeginCameraRendering;
-            building.Complete();
+            running.Complete();
             scheduled = false;
             path.Dispose();
             builder.Dispose();
+            cutter.Dispose();
             if (Application.isPlaying)
             {
                 Destroy(mesh);
@@ -397,39 +400,51 @@ namespace NEKOLOGICAL.nLineRenderer
         void Refresh(Vector3 viewer, bool orthographic, bool now)
         {
             Finish();
-            if (dirty || pointsDirty || viewer != facedViewer || orthographic != facedOrthographic)
+            bool build = dirty || pointsDirty || viewer != facedViewer || orthographic != facedOrthographic;
+            if (!build && !fadeDirty)
             {
-                Build(viewer, orthographic, now);
+                return;
             }
-            else if (fadeDirty)
+            fadeDirty = false;
+            bool whole = m_VisibleStart <= 0f && m_VisibleEnd >= 1f && m_FadeIn <= 0f && m_FadeOut <= 0f;
+            job = new LineJob
             {
-                fadeDirty = false;
-                Draw();
-            }
-        }
-
-        void Build(Vector3 viewer, bool orthographic, bool now)
-        {
-            bool sample = pointsDirty;
-            if (pointsDirty)
+                Build = build,
+                Sample = pointsDirty,
+                Viewer = viewer,
+                Orthographic = orthographic,
+                Cut = !whole,
+                Mode = m_FadeMode,
+                Start = m_VisibleStart,
+                End = m_VisibleEnd,
+                FadeIn = m_FadeIn,
+                FadeOut = m_FadeOut,
+            };
+            if (build)
             {
-                pointsDirty = false;
-                path.SetPoints(m_Points, m_LengthDivisions);
+                if (pointsDirty)
+                {
+                    pointsDirty = false;
+                    path.SetPoints(m_Points, m_LengthDivisions);
+                }
+                dirty = false;
+                facedViewer = viewer;
+                facedOrthographic = orthographic;
+                builder.Width = m_Width;
+                builder.AngleDivisions = m_AngleDivisions;
+                builder.Reserve(path);
             }
-            dirty = false;
-            facedViewer = viewer;
-            facedOrthographic = orthographic;
-            builder.Width = m_Width;
-            builder.AngleDivisions = m_AngleDivisions;
-            builder.Reserve(path);
-            var job = new LineBuildJob { Path = path, Builder = builder, Sample = sample, Viewer = viewer, Orthographic = orthographic };
-            if (now)
+            cutter.Reserve(path, builder, job.Cut);
+            job.Path = path;
+            job.Builder = builder;
+            job.Cutter = cutter;
+            if (now || !build && !job.Cut)
             {
                 job.Run();
                 Apply();
                 return;
             }
-            building = job.Schedule();
+            running = job.Schedule();
             scheduled = true;
             JobHandle.ScheduleBatchedJobs();
         }
@@ -441,47 +456,49 @@ namespace NEKOLOGICAL.nLineRenderer
                 return;
             }
             scheduled = false;
-            building.Complete();
+            running.Complete();
             Apply();
         }
 
         void Apply()
         {
-            cutter.Reset();
+            if (job.Cut && cutter.Overflowed)
+            {
+                cutter.Grow();
+                LineJob again = job;
+                again.Build = false;
+                again.Cutter = cutter;
+                again.Run();
+            }
             int count = builder.VertexCount;
-            if (count == 0)
+            if (job.Build)
             {
-                lineMesh.Clear();
+                if (count == 0)
+                {
+                    lineMesh.Clear();
+                }
+                else
+                {
+                    lineMesh.SetVertices(builder.Vertices.GetSubArray(0, count));
+                }
+                if (count > ushort.MaxValue && !warnedLargeMesh)
+                {
+                    warnedLargeMesh = true;
+                    Debug.LogWarning($"nLineRenderer: {count} vertices are more than 16-bit indices can hold, so 32-bit indices are used. Lower Length Divisions or split the line if this is not intended.", this);
+                }
             }
-            else
-            {
-                lineMesh.SetVertices(builder.Vertices.GetSubArray(0, count));
-            }
-            if (count > ushort.MaxValue && !warnedLargeMesh)
-            {
-                warnedLargeMesh = true;
-                Debug.LogWarning($"nLineRenderer: {count} vertices are more than 16-bit indices can hold, so 32-bit indices are used. Lower Length Divisions or split the line if this is not intended.", this);
-            }
-            fadeDirty = false;
-            Draw();
-        }
-
-        // A line drawn whole needs no cutting.
-        void Draw()
-        {
-            int count = builder.VertexCount;
             if (count == 0)
             {
                 return;
             }
-            if (m_VisibleStart <= 0f && m_VisibleEnd >= 1f && m_FadeIn <= 0f && m_FadeOut <= 0f)
+            if (!job.Cut)
             {
                 lineMesh.SetIndices(builder.Triangles.GetSubArray(0, builder.IndexCount), count, builder.Bounds);
                 return;
             }
-            cutter.Cut(path, builder, m_FadeMode, m_VisibleStart, m_VisibleEnd, m_FadeIn, m_FadeOut);
-            lineMesh.SetCutVertices(builder.Vertices.GetSubArray(0, count), cutter.CutVertices);
-            lineMesh.SetIndices(cutter.DrawnIndices, count + cutter.CutVertices.Count, builder.Bounds);
+            int cutCount = cutter.CutVertexCount;
+            lineMesh.SetCutVertices(builder.Vertices.GetSubArray(0, count), cutter.CutVertices.GetSubArray(0, cutCount));
+            lineMesh.SetIndices(cutter.DrawnIndices.GetSubArray(0, cutter.DrawnIndexCount), count + cutCount, builder.Bounds);
         }
 
         void OnDrawGizmosSelected()
