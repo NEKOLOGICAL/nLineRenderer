@@ -10,6 +10,8 @@ namespace NEKOLOGICAL.nLineRenderer
 
         public NativeArray<LinePoint> Points;
         public float LengthDivisions;
+        // Only these can be corners the mesh rounds; the points a curve is sampled into are not.
+        public int LinearPoints;
         public NativeArray<Vector3> Positions;
         // The color on each side of a point; they differ only where the color steps.
         public NativeArray<Color> InColors;
@@ -36,6 +38,14 @@ namespace NEKOLOGICAL.nLineRenderer
                 Points = new NativeArray<LinePoint>(points, Allocator.Persistent);
             }
             LengthDivisions = lengthDivisions;
+            LinearPoints = 0;
+            foreach (LinePoint point in points)
+            {
+                if (point.positionMode == LinePositionMode.Linear)
+                {
+                    LinearPoints++;
+                }
+            }
             int samples = points.Length;
             for (int i = 0; i < points.Length - 1; i++)
             {

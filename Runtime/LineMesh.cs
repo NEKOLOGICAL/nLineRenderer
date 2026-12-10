@@ -16,7 +16,7 @@ namespace NEKOLOGICAL.nLineRenderer
     }
 
     // Writes vertices and the triangles to draw into the mesh. The buffers only grow, as reallocating one every frame costs
-    // far more than writing into it.
+    // far more than writing into it. A buffer that grows gets 1.25 times the room asked for.
     internal class LineMesh
     {
         const MeshUpdateFlags UpdateFlags = MeshUpdateFlags.DontValidateIndices | MeshUpdateFlags.DontRecalculateBounds;
@@ -69,7 +69,7 @@ namespace NEKOLOGICAL.nLineRenderer
             int count = indices.Length;
             if (count > indicesAllocated)
             {
-                indicesAllocated = Mathf.Max(count, indicesAllocated * 2);
+                indicesAllocated = indicesAllocated == 0 ? count : count + count / 4;
                 mesh.SetIndexBufferParams(indicesAllocated, indexFormat);
                 mesh.subMeshCount = 1;
             }
@@ -96,7 +96,7 @@ namespace NEKOLOGICAL.nLineRenderer
             {
                 return false;
             }
-            allocated = Mathf.Max(count, Mathf.Min(allocated * 2, ushort.MaxValue));
+            allocated = allocated == 0 ? count : Mathf.Max(count, Mathf.Min(count + count / 4, ushort.MaxValue));
             mesh.SetVertexBufferParams(allocated, Layout);
             // 16-bit indices would wrap around past this many vertices.
             IndexFormat format = allocated > ushort.MaxValue ? IndexFormat.UInt32 : IndexFormat.UInt16;

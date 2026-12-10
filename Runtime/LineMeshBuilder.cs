@@ -73,7 +73,8 @@ namespace NEKOLOGICAL.nLineRenderer
         public Bounds Bounds => bounds[0];
 
         // Room for a line of as many points as the path has room for: a segment makes up to two knots, and a corner up to
-        // its arc and six more vertices and as many triangles.
+        // its arc and six more vertices and as many triangles. Only a Linear point's corner is rounded; any other has an arc
+        // of up to two steps.
         public void Reserve(LinePath path)
         {
             positions = path.Positions;
@@ -84,10 +85,11 @@ namespace NEKOLOGICAL.nLineRenderer
             int points = path.Positions.Length;
             int segments = Mathf.Max(points - 1, 0);
             int cornerCount = Mathf.Max(points - 2, 0);
-            int arc = 2 * Mathf.Max(AngleDivisions, 1);
-            NativeArrays.Reserve(ref Vertices, segments * 4 + cornerCount * (arc + 6));
+            int rounded = Mathf.Min(path.LinearPoints, cornerCount);
+            int arcs = cornerCount * 2 + rounded * (2 * Mathf.Max(AngleDivisions, 1) - 2);
+            NativeArrays.Reserve(ref Vertices, segments * 4 + cornerCount * 6 + arcs);
             NativeArrays.Reserve(ref Owners, Vertices.Length);
-            NativeArrays.Reserve(ref Triangles, (segments * 2 + cornerCount * (arc + 6)) * 3);
+            NativeArrays.Reserve(ref Triangles, (segments * 2 + cornerCount * 6 + arcs) * 3);
             NativeArrays.Reserve(ref Distances, points);
             NativeArrays.Reserve(ref InnerOffsets, points);
             NativeArrays.Reserve(ref InDirections, points);

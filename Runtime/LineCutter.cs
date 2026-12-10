@@ -91,9 +91,9 @@ namespace NEKOLOGICAL.nLineRenderer
             NativeArrays.Reserve(ref longestTriangle, 1);
             NativeArrays.Reserve(ref counts, 4);
             NativeArrays.Reserve(ref breaks, 4);
-            // Only the triangles at the cuts are cut, so the pieces are few next to the line.
-            NativeArrays.Reserve(ref CutVertices, cut ? 256 : 0);
-            NativeArrays.Reserve(ref DrawnIndices, cut ? triangles.Length + 256 : 0);
+            // How many pieces there are is known only once cut, so their room starts empty and grows as they need.
+            NativeArrays.Reserve(ref CutVertices, 0);
+            NativeArrays.Reserve(ref DrawnIndices, 0);
         }
 
         public void Grow()
@@ -112,7 +112,7 @@ namespace NEKOLOGICAL.nLineRenderer
             Use(path, line);
             cutCount = 0;
             drawnCount = 0;
-            if (start < end && vertices.Length > 0)
+            if (vertices.Length > 0)
             {
                 Measure(mode);
                 CutRange(start, end, fadeIn, fadeOut);

@@ -407,13 +407,14 @@ namespace NEKOLOGICAL.nLineRenderer
             }
             fadeDirty = false;
             bool whole = m_VisibleStart <= 0f && m_VisibleEnd >= 1f && m_FadeIn <= 0f && m_FadeOut <= 0f;
+            bool hidden = m_VisibleStart >= m_VisibleEnd;
             job = new LineJob
             {
                 Build = build,
                 Sample = pointsDirty,
                 Viewer = viewer,
                 Orthographic = orthographic,
-                Cut = !whole,
+                Cut = !whole && !hidden,
                 Mode = m_FadeMode,
                 Start = m_VisibleStart,
                 End = m_VisibleEnd,
@@ -490,6 +491,11 @@ namespace NEKOLOGICAL.nLineRenderer
             }
             if (count == 0)
             {
+                return;
+            }
+            if (job.Start >= job.End)
+            {
+                lineMesh.SetIndices(builder.Triangles.GetSubArray(0, 0), count, builder.Bounds);
                 return;
             }
             if (!job.Cut)
