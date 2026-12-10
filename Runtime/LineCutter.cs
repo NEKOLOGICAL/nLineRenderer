@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Unity.Collections;
 using UnityEngine;
 
 namespace NEKOLOGICAL.nLineRenderer
@@ -12,18 +13,18 @@ namespace NEKOLOGICAL.nLineRenderer
         // The line's triangles drawn as they are, then the pieces.
         public readonly List<int> DrawnIndices = new();
 
-        List<Vector3> positions;
-        List<Vector3> pointNormals;
-        List<float> times;
-        List<LineVertex> vertices;
-        List<int> triangles;
-        List<(LinePart part, int index)> owners;
-        List<float> distances;
-        List<float> innerOffsets;
-        List<Vector3> inDirections;
-        List<Vector3> outerIns;
-        List<float> turnAngles;
-        List<Vector3> innerCorners;
+        NativeArray<Vector3> positions;
+        NativeArray<Vector3> pointNormals;
+        NativeArray<float> times;
+        NativeArray<LineVertex> vertices;
+        NativeArray<int> triangles;
+        NativeArray<LineOwner> owners;
+        NativeArray<float> distances;
+        NativeArray<float> innerOffsets;
+        NativeArray<Vector3> inDirections;
+        NativeArray<Vector3> outerIns;
+        NativeArray<float> turnAngles;
+        NativeArray<Vector3> innerCorners;
 
         // The line is cut across: square on a straight part, and around a corner turning about its inner corner, from square
         // to the segment before to square to the one after, while the measure runs over the stretch of the centerline
@@ -63,18 +64,19 @@ namespace NEKOLOGICAL.nLineRenderer
         // end or an end of a fade crosses, or that a fade falls on, are cut there.
         public void Cut(LinePath path, LineMeshBuilder line, LineFadeMode mode, float start, float end, float fadeIn, float fadeOut)
         {
-            positions = path.Positions;
-            pointNormals = path.Normals;
-            times = path.Times;
-            vertices = line.Vertices;
-            triangles = line.Triangles;
-            owners = line.Owners;
-            distances = line.Distances;
-            innerOffsets = line.InnerOffsets;
-            inDirections = line.InDirections;
-            outerIns = line.OuterIns;
-            turnAngles = line.TurnAngles;
-            innerCorners = line.InnerCorners;
+            int points = path.Count;
+            positions = path.Positions.GetSubArray(0, points);
+            pointNormals = path.Normals.GetSubArray(0, points);
+            times = path.Times.GetSubArray(0, points);
+            vertices = line.Vertices.GetSubArray(0, line.VertexCount);
+            triangles = line.Triangles.GetSubArray(0, line.IndexCount);
+            owners = line.Owners.GetSubArray(0, line.VertexCount);
+            distances = line.Distances.GetSubArray(0, points);
+            innerOffsets = line.InnerOffsets.GetSubArray(0, points);
+            inDirections = line.InDirections.GetSubArray(0, points);
+            outerIns = line.OuterIns.GetSubArray(0, points);
+            turnAngles = line.TurnAngles.GetSubArray(0, points);
+            innerCorners = line.InnerCorners.GetSubArray(0, points);
             DrawnIndices.Clear();
             CutVertices.Clear();
             if (start < end)
@@ -96,7 +98,7 @@ namespace NEKOLOGICAL.nLineRenderer
             measureFroms.Clear();
             measureTos.Clear();
             measures.Clear();
-            for (int v = 0; v < vertices.Count; v++)
+            for (int v = 0; v < vertices.Length; v++)
             {
                 var (part, index) = owners[v];
                 float from, to;
@@ -114,7 +116,7 @@ namespace NEKOLOGICAL.nLineRenderer
                 measures.Add(MeasureAt((from + to) * 0.5f));
             }
 
-            int count = triangles.Count / 3;
+            int count = triangles.Length / 3;
             if (order.Length < count)
             {
                 triangleStarts = new float[count];
@@ -167,7 +169,7 @@ namespace NEKOLOGICAL.nLineRenderer
         float TurnAbout(Vector3 position, int i)
         {
             Vector3 axis = -pointNormals[i];
-            Vector3 middle = Quaternion.AngleAxis(turnAngles[i] * 0.5f, axis) * outerIns[i];
+            Vector3 middle = LineMeshBuilder.Rotate(outerIns[i], axis, turnAngles[i] * 0.5f);
             return Vector3.SignedAngle(middle, position - innerCorners[i], axis) / turnAngles[i] + 0.5f;
         }
 
@@ -181,7 +183,7 @@ namespace NEKOLOGICAL.nLineRenderer
             {
                 turn = (distance - distances[corner] + innerOffsets[corner]) / (2f * innerOffsets[corner]);
                 point = innerCorners[corner];
-                forward = Quaternion.AngleAxis(turnAngles[corner] * turn, -pointNormals[corner]) * inDirections[corner];
+                forward = LineMeshBuilder.Rotate(inDirections[corner], -pointNormals[corner], turnAngles[corner] * turn);
                 return;
             }
             corner = -1;
@@ -192,7 +194,7 @@ namespace NEKOLOGICAL.nLineRenderer
 
         float MeasureAt(float distance)
         {
-            int last = distances.Count - 1;
+            int last = distances.Length - 1;
             if (measuredMode == LineFadeMode.Length)
             {
                 return distances[last] > 0f ? distance / distances[last] : 0f;
@@ -203,7 +205,7 @@ namespace NEKOLOGICAL.nLineRenderer
 
         float DistanceAt(float measure)
         {
-            int last = distances.Count - 1;
+            int last = distances.Length - 1;
             if (measuredMode == LineFadeMode.Length)
             {
                 return measure * distances[last];
@@ -212,7 +214,7 @@ namespace NEKOLOGICAL.nLineRenderer
         }
 
         // Each point has a distance and a time, both rising; between two points they run evenly together.
-        static float Interpolate(List<float> keys, List<float> values, float key)
+        static float Interpolate(NativeArray<float> keys, NativeArray<float> values, float key)
         {
             int j = Segment(keys, key);
             float span = keys[j + 1] - keys[j];
@@ -220,10 +222,10 @@ namespace NEKOLOGICAL.nLineRenderer
         }
 
         // The segment whose keys hold key, or the first or last one when it is outside them.
-        static int Segment(List<float> keys, float key)
+        static int Segment(NativeArray<float> keys, float key)
         {
             int low = 0;
-            int high = keys.Count - 1;
+            int high = keys.Length - 1;
             while (high - low > 1)
             {
                 int middle = (low + high) / 2;
@@ -261,7 +263,7 @@ namespace NEKOLOGICAL.nLineRenderer
 
             // No triangle that begins before first reaches start, and none that begins after stop reaches end. A triangle
             // beginning between solidFirst and solidLast ends before solidEnd, so the whole run of them is drawn as it is.
-            int count = triangles.Count / 3;
+            int count = triangles.Length / 3;
             int first = FirstStartAtOrAfter(start - longestTriangle, count);
             int stop = FirstStartAtOrAfter(end, count, true);
             int solidFirst = first;
@@ -402,7 +404,7 @@ namespace NEKOLOGICAL.nLineRenderer
                 }
                 innerMeasure = Mathf.Clamp(others > 0 ? innerMeasure / others : measures[innerCorner], measureFroms[innerCorner], measureTos[innerCorner]);
             }
-            int first = vertices.Count + CutVertices.Count;
+            int first = vertices.Length + CutVertices.Count;
             for (int corner = 0; corner < count; corner++)
             {
                 LineVertex vertex = piece[corner];

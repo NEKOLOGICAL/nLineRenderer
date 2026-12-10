@@ -1,4 +1,6 @@
-using System.Collections.Generic;
+using System;
+using Unity.Collections;
+using Unity.Collections.LowLevel.Unsafe;
 using UnityEngine;
 
 namespace NEKOLOGICAL.nLineRenderer
@@ -12,62 +14,122 @@ namespace NEKOLOGICAL.nLineRenderer
         InnerCorner,
     }
 
-    internal class LineMeshBuilder
+    internal struct LineOwner
+    {
+        public LinePart part;
+        public int index;
+
+        public LineOwner(LinePart part, int index)
+        {
+            this.part = part;
+            this.index = index;
+        }
+
+        public void Deconstruct(out LinePart part, out int index)
+        {
+            part = this.part;
+            index = this.index;
+        }
+    }
+
+    internal struct LineMeshBuilder : IDisposable
     {
         const float MaxTurn = 179f;
 
-        public readonly List<LineVertex> Vertices = new();
-        public readonly List<int> Triangles = new();
-        public readonly List<(LinePart part, int index)> Owners = new();
+        public float Width;
+        public int AngleDivisions;
+        public NativeArray<LineVertex> Vertices;
+        public NativeArray<int> Triangles;
+        public NativeArray<LineOwner> Owners;
         // Along the centerline to each point.
-        public readonly List<float> Distances = new();
+        public NativeArray<float> Distances;
         // Per point, for its corner: where the inner corner sits along each segment, the direction in, the outer side
         // before the turn, the angle turned and the inner corner itself. The ends have none.
-        public readonly List<float> InnerOffsets = new();
-        public readonly List<Vector3> InDirections = new();
-        public readonly List<Vector3> OuterIns = new();
-        public readonly List<float> TurnAngles = new();
-        public readonly List<Vector3> InnerCorners = new();
-        public Bounds Bounds { get; private set; }
+        public NativeArray<float> InnerOffsets;
+        public NativeArray<Vector3> InDirections;
+        public NativeArray<Vector3> OuterIns;
+        public NativeArray<float> TurnAngles;
+        public NativeArray<Vector3> InnerCorners;
 
-        readonly List<float> miterHalfAngles = new();
-        readonly List<float> miterOffsets = new();
-        readonly List<int> turns = new();
-        (LinePart part, int index) owner;
-        List<Vector3> positions;
-        List<Color> inColors;
-        List<Color> outColors;
-        List<Vector3> pointNormals;
-        List<bool> corners;
+        NativeArray<float> miterHalfAngles;
+        NativeArray<float> miterOffsets;
+        NativeArray<int> turns;
+        // The vertex and index counts and the bounds, as a build leaves them.
+        NativeArray<int> counts;
+        NativeArray<Bounds> bounds;
+        LineOwner owner;
+        // The path's arrays, which a job holds already; two holds of one array would be taken for aliasing.
+        [NativeDisableContainerSafetyRestriction] NativeArray<Vector3> positions;
+        [NativeDisableContainerSafetyRestriction] NativeArray<Color> inColors;
+        [NativeDisableContainerSafetyRestriction] NativeArray<Color> outColors;
+        [NativeDisableContainerSafetyRestriction] NativeArray<Vector3> pointNormals;
+        [NativeDisableContainerSafetyRestriction] NativeArray<bool> corners;
         float half;
-        int angleDivisions;
+        int vertexCount;
+        int indexCount;
 
-        // Each point's normal is the side its face shows; the width spreads across it.
-        public void Build(LinePath path, float width, int angleDivisions)
+        public int VertexCount => counts[0];
+        public int IndexCount => counts[1];
+        public Bounds Bounds => bounds[0];
+
+        // Room for a line of as many points as the path has room for: a segment makes up to two knots, and a corner up to
+        // its arc and six more vertices and as many triangles.
+        public void Reserve(LinePath path)
         {
             positions = path.Positions;
             inColors = path.InColors;
             outColors = path.OutColors;
             pointNormals = path.Normals;
             corners = path.Corners;
-            Vertices.Clear();
-            Triangles.Clear();
-            Owners.Clear();
-            if (positions.Count < 2)
-            {
-                return;
-            }
+            int points = path.Positions.Length;
+            int segments = Mathf.Max(points - 1, 0);
+            int cornerCount = Mathf.Max(points - 2, 0);
+            int arc = 2 * Mathf.Max(AngleDivisions, 1);
+            NativeArrays.Reserve(ref Vertices, segments * 4 + cornerCount * (arc + 6));
+            NativeArrays.Reserve(ref Owners, Vertices.Length);
+            NativeArrays.Reserve(ref Triangles, (segments * 2 + cornerCount * (arc + 6)) * 3);
+            NativeArrays.Reserve(ref Distances, points);
+            NativeArrays.Reserve(ref InnerOffsets, points);
+            NativeArrays.Reserve(ref InDirections, points);
+            NativeArrays.Reserve(ref OuterIns, points);
+            NativeArrays.Reserve(ref TurnAngles, points);
+            NativeArrays.Reserve(ref InnerCorners, points);
+            NativeArrays.Reserve(ref miterHalfAngles, points);
+            NativeArrays.Reserve(ref miterOffsets, points);
+            NativeArrays.Reserve(ref turns, points);
+            NativeArrays.Reserve(ref counts, 2);
+            NativeArrays.Reserve(ref bounds, 1);
+        }
 
-            half = width * 0.5f;
-            this.angleDivisions = angleDivisions;
+        // Each point's normal is the side its face shows; the width spreads across it.
+        public void Build(LinePath path)
+        {
+            int count = path.Count;
+            positions = path.Positions.GetSubArray(0, count);
+            inColors = path.InColors.GetSubArray(0, count);
+            outColors = path.OutColors.GetSubArray(0, count);
+            pointNormals = path.Normals.GetSubArray(0, count);
+            corners = path.Corners.GetSubArray(0, count);
+            vertexCount = 0;
+            indexCount = 0;
+            if (count >= 2)
+            {
+                AddLine();
+            }
+            counts[0] = vertexCount;
+            counts[1] = indexCount;
+        }
+
+        void AddLine()
+        {
+            half = Width * 0.5f;
             MeasureCorners();
 
-            int last = positions.Count - 1;
-            Distances.Clear();
-            Distances.Add(0f);
+            int last = positions.Length - 1;
+            Distances[0] = 0f;
             for (int i = 1; i <= last; i++)
             {
-                Distances.Add(Distances[i - 1] + Vector3.Distance(positions[i - 1], positions[i]));
+                Distances[i] = Distances[i - 1] + Vector3.Distance(positions[i - 1], positions[i]);
             }
 
             // The ends of the line have no corner to catch up on, so their knots are the ends themselves.
@@ -91,12 +153,30 @@ namespace NEKOLOGICAL.nLineRenderer
 
             Vector3 min = Vertices[0].position;
             Vector3 max = min;
-            foreach (LineVertex vertex in Vertices)
+            for (int v = 1; v < vertexCount; v++)
             {
-                min = Vector3.Min(min, vertex.position);
-                max = Vector3.Max(max, vertex.position);
+                min = Vector3.Min(min, Vertices[v].position);
+                max = Vector3.Max(max, Vertices[v].position);
             }
-            Bounds = new Bounds((min + max) * 0.5f, max - min);
+            bounds[0] = new Bounds((min + max) * 0.5f, max - min);
+        }
+
+        public void Dispose()
+        {
+            NativeArrays.Free(ref Vertices);
+            NativeArrays.Free(ref Triangles);
+            NativeArrays.Free(ref Owners);
+            NativeArrays.Free(ref Distances);
+            NativeArrays.Free(ref InnerOffsets);
+            NativeArrays.Free(ref InDirections);
+            NativeArrays.Free(ref OuterIns);
+            NativeArrays.Free(ref TurnAngles);
+            NativeArrays.Free(ref InnerCorners);
+            NativeArrays.Free(ref miterHalfAngles);
+            NativeArrays.Free(ref miterOffsets);
+            NativeArrays.Free(ref turns);
+            NativeArrays.Free(ref counts);
+            NativeArrays.Free(ref bounds);
         }
 
         // The inner edge has no length at a corner, so the inner corner takes the point's color and u, and the change the
@@ -105,43 +185,44 @@ namespace NEKOLOGICAL.nLineRenderer
         // they merge into one, and its ends slide along each edge towards where the catch-up spreads evenly over that edge.
         (int startRight, int startLeft, int endRight, int endLeft) AddKnots(int end, float distance)
         {
-            owner = (LinePart.Segment, end - 1);
-            Vector3 start = positions[end - 1];
-            Vector3 segment = positions[end] - start;
-            float length = segment.magnitude;
-            Vector3 direction = segment / length;
-
+            owner = new LineOwner(LinePart.Segment, end - 1);
+            float length = Vector3.Distance(positions[end - 1], positions[end]);
             float startOffset = InnerOffsets[end - 1];
             float endOffset = InnerOffsets[end];
             float sum = startOffset + endOffset;
             float scale = sum > 0f ? Mathf.Min(2f, length / sum) : 2f;
             float spread = sum > 0f ? Mathf.Clamp01(2f - length / sum) : 0f;
-            int startTurn = turns[end - 1];
-            int endTurn = turns[end];
-            float rightFrom = startTurn < 0 ? startOffset : 0f;
-            float rightTo = endTurn < 0 ? length - endOffset : length;
-            float leftFrom = startTurn > 0 ? startOffset : 0f;
-            float leftTo = endTurn > 0 ? length - endOffset : length;
 
-            (int, int) AddKnot(float at)
-            {
-                float t = at / length;
-                float rightAt = Mathf.Lerp(at, Mathf.Lerp(rightFrom, rightTo, t), spread);
-                float leftAt = Mathf.Lerp(at, Mathf.Lerp(leftFrom, leftTo, t), spread);
-                Color color = Color.Lerp(outColors[end - 1], inColors[end], t);
-                Vector3 normal = Vector3.Slerp(pointNormals[end - 1], pointNormals[end], t);
-                Vector3 right = Vector3.Cross(normal, direction).normalized * half;
-                return (AddVertex(start + direction * rightAt + right, normal, distance + at, 0f, color),
-                    AddVertex(start + direction * leftAt - right, normal, distance + at, 1f, color));
-            }
-
-            var (startRight, startLeft) = AddKnot(startOffset * scale);
-            if (spread > 0f && end < positions.Count - 1)
+            var (startRight, startLeft) = AddKnot(end, distance, startOffset * scale, spread);
+            if (spread > 0f && end < positions.Length - 1)
             {
                 return (startRight, startLeft, startRight, startLeft);
             }
-            var (endRight, endLeft) = AddKnot(length - endOffset * scale);
+            var (endRight, endLeft) = AddKnot(end, distance, length - endOffset * scale, spread);
             return (startRight, startLeft, endRight, endLeft);
+        }
+
+        (int right, int left) AddKnot(int end, float distance, float at, float spread)
+        {
+            Vector3 start = positions[end - 1];
+            Vector3 segment = positions[end] - start;
+            float length = segment.magnitude;
+            Vector3 direction = segment / length;
+            float startOffset = InnerOffsets[end - 1];
+            float endOffset = InnerOffsets[end];
+            float rightFrom = turns[end - 1] < 0 ? startOffset : 0f;
+            float rightTo = turns[end] < 0 ? length - endOffset : length;
+            float leftFrom = turns[end - 1] > 0 ? startOffset : 0f;
+            float leftTo = turns[end] > 0 ? length - endOffset : length;
+
+            float t = at / length;
+            float rightAt = Mathf.Lerp(at, Mathf.Lerp(rightFrom, rightTo, t), spread);
+            float leftAt = Mathf.Lerp(at, Mathf.Lerp(leftFrom, leftTo, t), spread);
+            Color color = Color.Lerp(outColors[end - 1], inColors[end], t);
+            Vector3 normal = Slerp(pointNormals[end - 1], pointNormals[end], t);
+            Vector3 right = Vector3.Cross(normal, direction).normalized * half;
+            return (AddVertex(start + direction * rightAt + right, normal, distance + at, 0f, color),
+                AddVertex(start + direction * leftAt - right, normal, distance + at, 1f, color));
         }
 
         // Only the line from the inner corner through the point takes the point's color and u. On each side of it, each edge
@@ -161,10 +242,10 @@ namespace NEKOLOGICAL.nLineRenderer
             Vector3 innerPosition = InnerCorners[i];
             float innerV = turnsLeft ? 1f : 0f;
             bool split = inColors[i] != outColors[i];
-            owner = (LinePart.InnerCorner, i);
+            owner = new LineOwner(LinePart.InnerCorner, i);
             int innerIn = AddVertex(innerPosition, normal, distance, innerV, inColors[i]);
             int innerOut = split ? AddVertex(innerPosition, normal, distance, innerV, outColors[i]) : innerIn;
-            owner = (LinePart.Corner, i);
+            owner = new LineOwner(LinePart.Corner, i);
             // The arc fans out from the corner point itself so v grows with the distance from the centerline
             // and the edges keep their thickness around the arc.
             int centerIn = AddVertex(position, normal, distance, 0.5f, inColors[i]);
@@ -181,7 +262,7 @@ namespace NEKOLOGICAL.nLineRenderer
             float outLength = Vector3.Distance(position, positions[i + 1]);
 
             // An even count puts a vertex on the middle of the arc, where the point's color is exact.
-            int divisions = corners[i] ? angleDivisions : 0;
+            int divisions = corners[i] ? AngleDivisions : 0;
             int steps = divisions > 0 ? 2 * Mathf.CeilToInt(Mathf.Abs(angle) / 180f * divisions)
                 : angle != 0f ? 1 : 0;
             // A cut corner gets a vertex in the middle of its cut, for the color to step at.
@@ -191,7 +272,7 @@ namespace NEKOLOGICAL.nLineRenderer
                 steps = 2;
             }
             int middle = steps / 2;
-            int firstArc = Vertices.Count;
+            int firstArc = vertexCount;
             int ArcIn(int k) => firstArc + (split && k > middle ? k + 1 : k);
             int ArcOut(int k) => firstArc + (split && k >= middle ? k + 1 : k);
             for (int k = 0; k <= steps; k++)
@@ -202,8 +283,8 @@ namespace NEKOLOGICAL.nLineRenderer
                 Color color = offset < 0f ? Color.Lerp(outColors[i - 1], inColors[i], 1f + offset / inLength)
                     : Color.Lerp(outColors[i], inColors[i + 1], offset / outLength);
                 Vector3 arc = chord && k == 1
-                    ? (outerIn + Quaternion.AngleAxis(angle, -normal) * outerIn) * (half * 0.5f)
-                    : Quaternion.AngleAxis(angle * t, -normal) * outerIn * half;
+                    ? (outerIn + Rotate(outerIn, -normal, angle)) * (half * 0.5f)
+                    : Rotate(outerIn, -normal, angle * t) * half;
                 float v = turnsLeft ? 0f : 1f;
                 if (split && k == middle)
                 {
@@ -247,36 +328,28 @@ namespace NEKOLOGICAL.nLineRenderer
         // Each corner is needed by the segments on both sides of it and by the corner itself, so it is worked out once here.
         void MeasureCorners()
         {
-            miterHalfAngles.Clear();
-            miterOffsets.Clear();
-            InnerOffsets.Clear();
-            turns.Clear();
-            int last = positions.Count - 1;
+            int last = positions.Length - 1;
             for (int i = 0; i <= last; i++)
             {
                 bool end = i == 0 || i == last;
                 float halfAngle = end ? 0f : MiterHalfAngle(i);
-                miterHalfAngles.Add(halfAngle);
-                miterOffsets.Add(end ? 0f : half * Mathf.Tan(halfAngle));
-                turns.Add(end ? 0 : Turn(i));
+                miterHalfAngles[i] = halfAngle;
+                miterOffsets[i] = end ? 0f : half * Mathf.Tan(halfAngle);
+                turns[i] = end ? 0 : Turn(i);
             }
             for (int i = 0; i <= last; i++)
             {
-                InnerOffsets.Add(InnerOffset(i));
+                InnerOffsets[i] = InnerOffset(i);
             }
 
-            InDirections.Clear();
-            OuterIns.Clear();
-            TurnAngles.Clear();
-            InnerCorners.Clear();
             for (int i = 0; i <= last; i++)
             {
                 if (i == 0 || i == last)
                 {
-                    InDirections.Add(Vector3.zero);
-                    OuterIns.Add(Vector3.zero);
-                    TurnAngles.Add(0f);
-                    InnerCorners.Add(positions[i]);
+                    InDirections[i] = Vector3.zero;
+                    OuterIns[i] = Vector3.zero;
+                    TurnAngles[i] = 0f;
+                    InnerCorners[i] = positions[i];
                     continue;
                 }
                 Vector3 normal = pointNormals[i];
@@ -287,10 +360,10 @@ namespace NEKOLOGICAL.nLineRenderer
                 Vector3 outerOut = Vector3.Cross(normal, outDirection).normalized * side;
                 // Taken from the same angle as the offset, so a nearly straight corner cannot pair an offset with a zero sine.
                 float innerDistance = InnerOffsets[i] > 0f ? InnerOffsets[i] / Mathf.Sin(miterHalfAngles[i]) : half;
-                InDirections.Add(inDirection);
-                OuterIns.Add(outerIn);
-                TurnAngles.Add(Vector3.SignedAngle(outerIn, outerOut, -normal));
-                InnerCorners.Add(positions[i] - (outerIn + outerOut).normalized * innerDistance);
+                InDirections[i] = inDirection;
+                OuterIns[i] = outerIn;
+                TurnAngles[i] = Vector3.SignedAngle(outerIn, outerOut, -normal);
+                InnerCorners[i] = positions[i] - (outerIn + outerOut).normalized * innerDistance;
             }
         }
 
@@ -322,9 +395,9 @@ namespace NEKOLOGICAL.nLineRenderer
 
         int AddVertex(Vector3 position, Vector3 normal, float u, float v, Color color)
         {
-            Vertices.Add(new LineVertex { position = position, normal = normal, color = color, uv = new Vector2(u, v) });
-            Owners.Add(owner);
-            return Vertices.Count - 1;
+            Vertices[vertexCount] = new LineVertex { position = position, normal = normal, color = color, uv = new Vector2(u, v) };
+            Owners[vertexCount] = owner;
+            return vertexCount++;
         }
 
         // A quad next to an inner corner can be concave there, so it is split from that corner to stay front-facing.
@@ -342,9 +415,31 @@ namespace NEKOLOGICAL.nLineRenderer
 
         void AddTriangle(int a, int b, int c)
         {
-            Triangles.Add(a);
-            Triangles.Add(b);
-            Triangles.Add(c);
+            Triangles[indexCount++] = a;
+            Triangles[indexCount++] = b;
+            Triangles[indexCount++] = c;
+        }
+
+        // Unity's own Vector3.Slerp and Quaternion.AngleAxis are native calls, which Burst cannot compile.
+        internal static Vector3 Rotate(Vector3 vector, Vector3 axis, float degrees)
+        {
+            float radians = degrees * Mathf.Deg2Rad;
+            float cos = Mathf.Cos(radians);
+            float sin = Mathf.Sin(radians);
+            return vector * cos + Vector3.Cross(axis, vector) * sin + axis * (Vector3.Dot(axis, vector) * (1f - cos));
+        }
+
+        // For unit vectors. Opposite ones have no one way between them, and take the nearer.
+        static Vector3 Slerp(Vector3 from, Vector3 to, float t)
+        {
+            float dot = Mathf.Clamp(Vector3.Dot(from, to), -1f, 1f);
+            Vector3 across = to - from * dot;
+            if (across.sqrMagnitude < 1e-12f)
+            {
+                return t < 0.5f ? from : to;
+            }
+            float angle = Mathf.Acos(dot) * t;
+            return from * Mathf.Cos(angle) + across.normalized * Mathf.Sin(angle);
         }
     }
 }

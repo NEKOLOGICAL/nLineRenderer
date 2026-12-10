@@ -1,4 +1,6 @@
 using System;
+using Unity.Collections;
+using Unity.Jobs;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -24,9 +26,11 @@ namespace NEKOLOGICAL.nLineRenderer
         [SerializeField, Range(0f, 1f)] float m_FadeIn;
         [SerializeField, Range(0f, 1f)] float m_FadeOut;
 
-        readonly LinePath path = new();
-        readonly LineMeshBuilder builder = new();
+        LinePath path;
+        LineMeshBuilder builder;
         readonly LineCutter cutter = new();
+        JobHandle building;
+        bool scheduled;
         Mesh mesh;
         LineMesh lineMesh;
         // Points changed: the curve is sampled again. dirty: the mesh is built again from the samples. fadeDirty: only
@@ -323,6 +327,10 @@ namespace NEKOLOGICAL.nLineRenderer
         {
             Camera.onPreCull -= OnCameraPreCull;
             RenderPipelineManager.beginCameraRendering -= OnBeginCameraRendering;
+            building.Complete();
+            scheduled = false;
+            path.Dispose();
+            builder.Dispose();
             if (Application.isPlaying)
             {
                 Destroy(mesh);
@@ -343,6 +351,7 @@ namespace NEKOLOGICAL.nLineRenderer
             pointsDirty = true;
         }
 
+        // The line is built on a worker from here, while the rest of the frame goes on, and taken in before it is drawn.
         void LateUpdate()
         {
             if (m_Facing == LineFacing.Camera)
@@ -350,88 +359,128 @@ namespace NEKOLOGICAL.nLineRenderer
                 Camera camera = m_Camera != null ? m_Camera : Camera.main;
                 if (camera != null)
                 {
-                    Face(camera);
+                    Face(camera, false);
                 }
             }
             else if (m_Facing == LineFacing.TransformZ)
             {
-                Refresh(Vector3.back, true);
+                Refresh(Vector3.back, true, false);
             }
         }
 
+        // Each camera sees a View line from where it is, so it is built for that camera there and then.
         void OnCameraPreCull(Camera camera)
         {
             if (m_Facing == LineFacing.View)
             {
-                Face(camera);
+                Face(camera, true);
+            }
+            else
+            {
+                Finish();
             }
         }
 
         void OnBeginCameraRendering(ScriptableRenderContext context, Camera camera) => OnCameraPreCull(camera);
 
-        void Face(Camera camera)
+        void Face(Camera camera, bool now)
         {
             bool orthographic = camera.orthographic;
             Vector3 viewer = orthographic
                 ? transform.InverseTransformVector(-camera.transform.forward).normalized
                 : transform.InverseTransformPoint(camera.transform.position);
-            Refresh(viewer, orthographic);
+            Refresh(viewer, orthographic, now);
         }
 
         // The mesh is built again only when the line or the viewer relative to it changed, so a still camera costs nothing.
         // For an orthographic viewer, viewer is the direction towards it.
-        void Refresh(Vector3 viewer, bool orthographic)
+        void Refresh(Vector3 viewer, bool orthographic, bool now)
         {
+            Finish();
             if (dirty || pointsDirty || viewer != facedViewer || orthographic != facedOrthographic)
             {
-                if (pointsDirty)
-                {
-                    pointsDirty = false;
-                    path.Build(m_Points, m_LengthDivisions);
-                }
-                dirty = false;
-                facedViewer = viewer;
-                facedOrthographic = orthographic;
-                path.Face(viewer, orthographic);
-                builder.Build(path, m_Width, m_AngleDivisions);
-                cutter.Reset();
-                if (builder.Vertices.Count == 0)
-                {
-                    lineMesh.Clear();
-                }
-                else
-                {
-                    lineMesh.SetVertices(builder.Vertices);
-                }
-                if (builder.Vertices.Count > ushort.MaxValue && !warnedLargeMesh)
-                {
-                    warnedLargeMesh = true;
-                    Debug.LogWarning($"nLineRenderer: {builder.Vertices.Count} vertices are more than 16-bit indices can hold, so 32-bit indices are used. Lower Length Divisions or split the line if this is not intended.", this);
-                }
-                fadeDirty = true;
+                Build(viewer, orthographic, now);
             }
-            if (fadeDirty)
+            else if (fadeDirty)
             {
                 fadeDirty = false;
                 Draw();
             }
         }
 
+        void Build(Vector3 viewer, bool orthographic, bool now)
+        {
+            bool sample = pointsDirty;
+            if (pointsDirty)
+            {
+                pointsDirty = false;
+                path.SetPoints(m_Points, m_LengthDivisions);
+            }
+            dirty = false;
+            facedViewer = viewer;
+            facedOrthographic = orthographic;
+            builder.Width = m_Width;
+            builder.AngleDivisions = m_AngleDivisions;
+            builder.Reserve(path);
+            var job = new LineBuildJob { Path = path, Builder = builder, Sample = sample, Viewer = viewer, Orthographic = orthographic };
+            if (now)
+            {
+                job.Run();
+                Apply();
+                return;
+            }
+            building = job.Schedule();
+            scheduled = true;
+            JobHandle.ScheduleBatchedJobs();
+        }
+
+        void Finish()
+        {
+            if (!scheduled)
+            {
+                return;
+            }
+            scheduled = false;
+            building.Complete();
+            Apply();
+        }
+
+        void Apply()
+        {
+            cutter.Reset();
+            int count = builder.VertexCount;
+            if (count == 0)
+            {
+                lineMesh.Clear();
+            }
+            else
+            {
+                lineMesh.SetVertices(builder.Vertices.GetSubArray(0, count));
+            }
+            if (count > ushort.MaxValue && !warnedLargeMesh)
+            {
+                warnedLargeMesh = true;
+                Debug.LogWarning($"nLineRenderer: {count} vertices are more than 16-bit indices can hold, so 32-bit indices are used. Lower Length Divisions or split the line if this is not intended.", this);
+            }
+            fadeDirty = false;
+            Draw();
+        }
+
         // A line drawn whole needs no cutting.
         void Draw()
         {
-            int count = builder.Vertices.Count;
+            int count = builder.VertexCount;
             if (count == 0)
             {
                 return;
             }
             if (m_VisibleStart <= 0f && m_VisibleEnd >= 1f && m_FadeIn <= 0f && m_FadeOut <= 0f)
             {
-                lineMesh.SetIndices(builder.Triangles, count, builder.Bounds);
+                lineMesh.SetIndices(builder.Triangles.GetSubArray(0, builder.IndexCount), count, builder.Bounds);
                 return;
             }
             cutter.Cut(path, builder, m_FadeMode, m_VisibleStart, m_VisibleEnd, m_FadeIn, m_FadeOut);
-            lineMesh.SetCutVertices(builder.Vertices, cutter.CutVertices);
+            lineMesh.SetCutVertices(builder.Vertices.GetSubArray(0, count), cutter.CutVertices);
             lineMesh.SetIndices(cutter.DrawnIndices, count + cutter.CutVertices.Count, builder.Bounds);
         }
 
@@ -447,6 +496,7 @@ namespace NEKOLOGICAL.nLineRenderer
             // The Bezier control points of each curved segment, like the key handles of the curve editor.
             Gizmos.color = Color.yellow;
             float handleSize = m_Width * 0.1f;
+            using var points = new NativeArray<LinePoint>(m_Points, Allocator.Temp);
             for (int i = 0; i < m_Points.Length - 1; i++)
             {
                 if (m_Points[i].positionMode == LinePositionMode.Linear && m_Points[i + 1].positionMode == LinePositionMode.Linear)
@@ -454,8 +504,8 @@ namespace NEKOLOGICAL.nLineRenderer
                     continue;
                 }
                 float third = (m_Points[i + 1].time - m_Points[i].time) / 3f;
-                Vector3 outHandle = m_Points[i].position + LinePath.OutTangent(m_Points, i) * third;
-                Vector3 inHandle = m_Points[i + 1].position - LinePath.InTangent(m_Points, i + 1) * third;
+                Vector3 outHandle = m_Points[i].position + LinePath.OutTangent(points, i) * third;
+                Vector3 inHandle = m_Points[i + 1].position - LinePath.InTangent(points, i + 1) * third;
                 Gizmos.DrawLine(m_Points[i].position, outHandle);
                 Gizmos.DrawWireSphere(outHandle, handleSize);
                 Gizmos.DrawLine(m_Points[i + 1].position, inHandle);
