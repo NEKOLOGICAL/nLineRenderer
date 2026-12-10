@@ -444,9 +444,10 @@ namespace NEKOLOGICAL.nLineRenderer
                 Apply();
                 return;
             }
+            // The workers are not woken here, as waking them for each line costs more than its job; the first wait before
+            // drawing sends every line's job to them at once.
             running = job.Schedule();
             scheduled = true;
-            JobHandle.ScheduleBatchedJobs();
         }
 
         void Finish()
